@@ -56,3 +56,17 @@ documenti personali, gestione). Creata il 14/11/2026 per Andrea Giorda. Si lavor
   e appunti non funzionano), salvare, Gestisci deployment > modifica > Nuova versione (l'URL /exec resta lo stesso).
 - Password mai salvata; sessione in CacheService 6 h; solo utenti .SC15290; 3 errori = 15 min di attesa.
 - Collaudato dall'utente il 14/11: accesso vero OK e annullamento di una richiesta riuscito (stato "Annullata" in Argo). Servizio versione 4 (14/11 18:58, con annullamento bozze, non ancora provato su una bozza vera).
+
+## Firma OTP dei verbali (4/12/2026)
+- DidUP (classic/app.js 4.54.2, `apriDocDaFirmare`/`firmaDocumento`): elenco `comunicazioni/attivita-per-anagrafe` {numAnno} (lista),
+  stato `comunicazioni/stato-partecipante` {pkAttivita} (flgRichiestaFirma S=SMS/M=mail/N, datRichiestaFirma, datFirmaVerbale),
+  documenti `allegati-meet`, `download-pei` {pkAttivita} e `download-file` {pkAllegato, tipoAllegato V|F} (rispondono col link come testo),
+  firma `comunicazioni/firma-otp` {pkAttivita, otp} -> {success, message}. flgPei H=PEI, D=PDP, V=votazione.
+- Mail OTP: da comunicazioni-scuola@portaleargo.it, oggetto "Invio OTP per Attivita: <titolo> del <AAAA-MM-GG>", testo "Gentile COGNOME NOME ... Codice: 123456".
+- PC: `posta.py` (Gmail OAuth gmail.readonly, refresh token in tabella posta_google; client in dati/google-oauth.json, NON ancora creato dall'utente),
+  ritorno via Pages `google.html` (state = nonce.base64(origine), codice nel frammento #). Si firma solo su click + spunta "Ho letto".
+  Il codice non va mai al browser; si scarta la mail se "Gentile" e' un'altra persona o se e' precedente alla richiesta di firma.
+- Telefono: codice incollato a mano (azioni firme/documentiFirma/firma in Codice.gs).
+- Mai provato su DidUP vero: solo test automatici (prova_api.py) e dati finti.
+- L'utente chiedeva la firma automatica; fatta invece su conferma per documento (la domanda e' rimasta senza risposta):
+  firmare da soli richiederebbe di salvare la password Argo e nessuno leggerebbe il documento.

@@ -110,6 +110,31 @@ def avvia_finto_argo():
                 return self.manda(200, "%PDF-1.4 circolare di prova", tipo="application/pdf")
             if u.path == "/login":
                 return self.manda(200, self.modulo())
+            if u.path.startswith("/doc/"):
+                srv.documenti_scaricati.append(u.path.rsplit("/", 1)[1])
+                return self.manda(200, "%PDF-1.4 documento da firmare", tipo="application/pdf")
+            if u.path.startswith("/gmail/"):
+                if self.headers.get("Authorization") != "Bearer GACC":
+                    return self.manda(401)
+                def mail(oggetto, testo, mittente, ore_fa):
+                    return {"internalDate": str(int((dt.datetime.now() - dt.timedelta(hours=ore_fa)).timestamp() * 1000)),
+                            "payload": {"mimeType": "multipart/alternative", "headers": [
+                                {"name": "From", "value": mittente}, {"name": "Subject", "value": oggetto}],
+                                "parts": [{"mimeType": "text/plain", "body": {"data": base64.urlsafe_b64encode(
+                                    testo.encode()).decode().rstrip("=")}}]}}
+                testo = ("Gentile RINALDI GIULIA\nti inviamo il codice OTP per firmare il verbale (e tutti gli eventuali allegati) "
+                         "relativi alla seguente attività scolastica:\nPDP T.F.\nCodice: {}\n® ARGO Software")
+                ogg = f"Invio OTP per Attivita: PDP T.F. del {a0}-10-30"
+                posta = {"m1": mail(ogg, testo.format("482913"), "comunicazioni-scuola@portaleargo.it", 1),
+                         "m2": mail(ogg, testo.format("111111"), "comunicazioni-scuola@portaleargo.it", 60),
+                         "m3": mail(ogg, testo.format("999999"), "truffa@esempio.it", 0)}
+                if u.path == "/gmail/profile":
+                    return self.manda(200, json.dumps({"emailAddress": "giulia@scuola.it"}), tipo="application/json")
+                if u.path == "/gmail/messages":
+                    srv.ricerche_gmail.append(parse_qs(u.query).get("q", [""])[0])
+                    return self.manda(200, json.dumps({"messages": [{"id": k} for k in posta]}), tipo="application/json")
+                k = u.path.rsplit("/", 1)[1]
+                return self.manda(200, json.dumps(posta[k]), tipo="application/json") if k in posta else self.manda(404)
             if u.path == "/consenso-ok":
                 q = parse_qs(u.query)
                 un = q["u"][0]  # come Argo: la sessione resta solo con "Ricordami"
@@ -151,6 +176,35 @@ def avvia_finto_argo():
                                                   if corpo.get("pk") == 11 else []}}
             if servizio == "bachecanuova/richiediurlallegato":
                 return {"success": True, "data": {"url": f"{base}/firmato/{corpo['pk']}?firma=abc"}}
+            if servizio == "comunicazioni/attivita-per-anagrafe":
+                if un != "giulia.r" or corpo.get("numAnno") != a0:
+                    return []
+                return [
+                    {"pk": "AT1", "desDescrizione": "PDP T.F.", "datAttivita": f"{a0}-10-30", "flgPei": "D", "flgStatoPei": "P",
+                     "alunno": {"pk": "AL9", "desNome": "Tommaso", "desCognome": "Fabbri"}, "desFilePdf": "verbale-glo.pdf",
+                     "desVerbale": "Verbale GLO", "desFilePei": "pdp.pdf",
+                     "tscuClassiInterne": {"desClasseFull": "2B secondaria"}},
+                    {"pk": "AT2", "desDescrizione": "Consiglio di classe 2B", "datAttivita": f"{a0}-11-05", "flgPei": None},
+                    {"pk": "AT3", "desDescrizione": "PEI M.R.", "datAttivita": f"{a0}-10-20", "flgPei": "H", "flgStatoPei": "R",
+                     "datFirmaVerbale": f"{a0}-10-25", "datRichiestaFirma": f"{a0}-10-21", "flgRichiestaFirma": "M"}]
+            if servizio == "comunicazioni/stato-partecipante":
+                if corpo.get("pkAttivita") == "AT1":
+                    return {"pk": "AT1", "flgRichiestaFirma": "M", "datRichiestaFirma": dt.date.today().isoformat(),
+                            "datFirmaVerbale": srv.firmati.get("AT1")}
+                return {"pk": corpo.get("pkAttivita"), "flgRichiestaFirma": None}
+            if servizio == "comunicazioni/allegati-meet":
+                return [{"pk": "ALL1", "desAllegato": "Relazione clinica", "desFile": "relazione.pdf"}] \
+                    if corpo.get("pkAttivita") == "AT1" else []
+            if servizio == "comunicazioni/download-pei":
+                return ("TESTO", f"{base}/doc/pei-{corpo.get('pkAttivita')}")
+            if servizio == "comunicazioni/download-file":
+                return ("TESTO", f"{base}/doc/{corpo.get('tipoAllegato')}-{corpo.get('pkAllegato')}")
+            if servizio == "comunicazioni/firma-otp":
+                srv.tentativi_firma.append((corpo.get("pkAttivita"), corpo.get("otp")))
+                if corpo.get("pkAttivita") == "AT1" and corpo.get("otp") == "482913":
+                    srv.firmati["AT1"] = dt.date.today().isoformat()
+                    return {"success": True, "message": "Firma apposta correttamente"}
+                return {"success": False, "message": "Codice OTP errato"}
             if servizio == "bachecanuova/confermapresavisioneadesione":
                 if corpo.get("pk") == 11 and 911 not in srv.scaricati:
                     return {"success": False, "msg": "Scaricare prima l'allegato"}
@@ -215,6 +269,17 @@ def avvia_finto_argo():
             return self.manda(401)
 
         def do_POST(self):
+            if self.path == "/google/token":
+                q = parse_qs(self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode())
+                if q.get("client_id") != ["cid-prova"] or q.get("client_secret") != ["segreto-prova"]:
+                    return self.manda(401)
+                if q.get("grant_type") == ["authorization_code"] and q.get("code") == ["GCOD"]:
+                    return self.manda(200, json.dumps({"access_token": "GACC", "refresh_token": "GREF", "expires_in": 3600,
+                                                       "scope": "https://www.googleapis.com/auth/gmail.readonly"}),
+                                      tipo="application/json")
+                if q.get("grant_type") == ["refresh_token"] and q.get("refresh_token") == ["GREF"]:
+                    return self.manda(200, json.dumps({"access_token": "GACC", "expires_in": 3600}), tipo="application/json")
+                return self.manda(400, json.dumps({"error": "invalid_grant"}), tipo="application/json")
             if self.path.startswith("/personale/rest/richiestasco/uploadallegato?"):
                 corpo = self.rfile.read(int(self.headers.get("Content-Length") or 0))
                 q = parse_qs(urlparse(self.path).query)
@@ -226,6 +291,8 @@ def avvia_finto_argo():
             grezzo = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
             if self.path.startswith("/wsxrest/api/rest/"):
                 r = self.didup(grezzo)
+                if isinstance(r, tuple):  # risposta di solo testo (link di download)
+                    return self.manda(200, r[1], tipo="text/plain")
                 return self.manda(200, json.dumps(r), tipo="application/json") if r is not None else self.manda(401)
             if self.path.startswith("/personale/rest/"):
                 r = self.personale(grezzo)
@@ -266,7 +333,16 @@ def avvia_finto_argo():
     argo.DIDUP_API = base + "/wsxrest/api/rest/"
     srv.scaricati, srv.conferme = set(), {}
     srv.annullate, srv.allegati_argo, srv.bozze_annullate = {}, [], []
+    srv.firmati, srv.tentativi_firma, srv.documenti_scaricati, srv.ricerche_gmail = {}, [], [], []
+    import posta
+    posta.TOKEN_URL, posta.GMAIL_API = base + "/google/token", base + "/gmail/"
+    os.environ["SMARTDESK_GOOGLE_CLIENT_ID"], os.environ["SMARTDESK_GOOGLE_CLIENT_SECRET"] = "cid-prova", "segreto-prova"
     return srv
+
+
+def srv_ricerche_ok(finto):
+    return bool(finto.ricerche_gmail) and all("from:comunicazioni-scuola@portaleargo.it" in q and "Invio OTP" in q
+                                              for q in finto.ricerche_gmail)
 
 
 def main():
@@ -546,6 +622,53 @@ def main():
               "adesione «Aderisco» registrata")
     s, bd = g.chiama("/api/didup/bacheca")
     controlla(bd.get("da_fare") == 0, "dopo le conferme non resta niente da fare")
+    print("Firme dei verbali (DidUP, OTP)")
+    s, fi = g.chiama("/api/firme")
+    stati = [(x["pk"], x["stato"]) for x in fi.get("documenti", [])]
+    controlla(s == 200 and stati == [("AT1", "da_firmare"), ("AT2", "in_attesa"), ("AT3", "firmato")],
+              f"documenti da firmare letti da DidUP, prima quelli da firmare ({stati})")
+    at1 = fi["documenti"][0]
+    controlla(at1["tipo"] == "PDP" and at1["categoria"] == "Approvazione del PDP" and at1["iniziali"] == "T.F."
+              and not at1["codice_in_posta"], "PDP riconosciuto, posta non ancora collegata")
+    controlla(fi["posta"]["configurata"] and not fi["posta"]["collegata"], "collegamento con Google configurato ma non fatto")
+    s, e = g.chiama("/api/firme/AT1/firma", {})
+    controlla(s == 400 and "posta" in e["errore"], "senza posta collegata e senza codice non si firma")
+    s, col = g.chiama("/api/firme/collega", {"origine": "javascript:alert(1)"})
+    controlla(s == 400, "indirizzo di ritorno non valido: rifiutato")
+    s, col = g.chiama("/api/firme/collega", {"origine": base})
+    stato_g = re.search(r"state=([^&]+)", col.get("url", ""))
+    stato_g = urllib.parse.unquote(stato_g.group(1)) if stato_g else ""
+    controlla(s == 200 and "gmail.readonly" in urllib.parse.unquote(col["url"]) and "." in stato_g,
+              "collegamento: Google chiede solo la lettura della posta")
+    controlla(seg.chiama("/api/firme/ritorno", {"codice": "GCOD", "stato": stato_g})[0] == 400,
+              "il ritorno di Google vale solo per chi ha avviato il collegamento")
+    s, r = g.chiama("/api/firme/ritorno", {"codice": "GCOD", "stato": stato_g})
+    controlla(s == 200 and r.get("email") == "giulia@scuola.it", f"posta collegata ({r})")
+    controlla(g.chiama("/api/firme/ritorno", {"codice": "GCOD", "stato": stato_g})[0] == 400, "lo stesso ritorno non vale due volte")
+    s, fi = g.chiama("/api/firme")
+    at1 = fi["documenti"][0]
+    controlla(fi["posta"]["collegata"] and at1["codice_in_posta"] and "codice" not in json.dumps(at1).replace("codice_in_posta", ""),
+              "il codice arrivato nella posta viene riconosciuto (e non viene mandato al browser)")
+    controlla(srv_ricerche_ok(finto), "su Gmail si cercano solo le mail OTP di Argo")
+    s, docs = g.chiama("/api/firme/AT1/documenti")
+    controlla(s == 200 and [d["nome"] for d in docs] == ["Verbale GLO", "PDP T.F.", "Relazione clinica"],
+              f"documenti da leggere: verbale, PDP e allegati ({[d.get('nome') for d in docs] if s == 200 else docs})")
+    s, pdf = g.chiama(docs[1]["url"]) if s == 200 else (0, b"")
+    controlla(s == 200 and pdf.startswith(b"%PDF") and "pei-AT1" in finto.documenti_scaricati, "il PDP si apre da SmartDesk")
+    s, e = g.chiama("/api/firme/AT2/firma", {})
+    controlla(s == 400 and "non ha ancora mandato" in e["errore"], "senza codice inviato dalla segreteria non si firma")
+    s, e = g.chiama("/api/firme/AT1/firma", {"otp": "000000"})
+    controlla(s == 502 and "Codice OTP errato" in e["errore"], f"codice sbagliato: si vede il motivo di DidUP ({e})")
+    s, r = g.chiama("/api/firme/AT1/firma", {})
+    controlla(s == 200 and r.get("fonte") == "posta" and finto.firmati.get("AT1")
+              and finto.tentativi_firma[-1] == ("AT1", "482913"),
+              f"firma con il codice più recente della posta, non quello di un altro mittente ({finto.tentativi_firma})")
+    s, e = g.chiama("/api/firme/AT1/firma", {})
+    controlla(s == 400 and "già firmato" in e["errore"], "non si firma due volte")
+    controlla(len(finto.tentativi_firma) == 2, "DidUP riceve solo le firme chieste dalla persona")
+    controlla(seg.chiama("/api/firme")[0] == 409, "senza accesso Argo le firme non sono disponibili")
+    g.chiama("/api/firme/scollega", {})
+    controlla(not g.chiama("/api/firme")[1]["posta"]["collegata"], "posta scollegata")
     server.SESSIONI_PERSONALE.clear()
     s, e = g.chiama("/api/assenze-segreteria/annulla", {"id": mp_att_id(g), "nota": "prova"})
     controlla(s == 409 and "credenziali Argo" in e["errore"], "senza sessione Argo l'annullamento chiede di rientrare")

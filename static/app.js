@@ -32,6 +32,7 @@ const P = {
   ok: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
   lupo: '<path d="M5 3l4 5h6l4-5 1 7 2 3-5 3-5 5-5-5-5-3 2-3z"/>',
   luna: '<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/>',
+  firme: '<path d="M3 21h6M14.5 4.5l5 5L9 20H4v-5z"/><path d="M12 7l5 5"/>',
 };
 const ico = (n, cls = '') => `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[n] || ''}</svg>`;
 const ICO_GRUPPO = { 'Ferie e permessi': 'sole', 'Salute': 'cuore', 'Famiglia': 'famiglia', 'Altro': 'richieste' };
@@ -209,7 +210,7 @@ async function mostraAccesso() {
 // ------------------------------------------------------------------ impalcatura
 function voci() {
   const v = [['home', 'Home', '#/'], ['richieste', 'Le mie richieste', '#/richieste'], ['situazione', 'Situazione ferie e permessi', '#/situazione'],
-    ['bacheca', 'Bacheca', '#/bacheca']];
+    ['bacheca', 'Bacheca', '#/bacheca'], ['firme', 'Firme dei verbali', '#/firme']];
   if (IO.timbrature || IO.staff) v.push(['presenze', IO.timbrature ? 'Presenze' : 'Cartellini', '#/presenze']);
   v.push(['documenti', 'Documenti', '#/documenti']);
   if (IO.staff) v.push(['gestione', 'Gestione', '#/gestione']);
@@ -294,6 +295,93 @@ async function esci() {
   mostraAccesso();
 }
 
+// ------------------------------------------------------------------ firme dei verbali (DidUP, codice OTP)
+const STATI_FIRMA = { da_firmare: ['Da firmare', 'annullamento'], in_attesa: ['Codice non ancora inviato', ''],
+  votazione: ['Votazione in corso', 'inviata'], firmato: ['Firmato', 'registrata'], non_richiesta: ['Firma non richiesta', ''] };
+
+async function vistaFirme(c, m, q) {
+  if (q.google) {  // ritorno dal collegamento con Google (passa dalla pagina su GitHub Pages)
+    history.replaceState(null, '', '#/firme');
+    try {
+      const r = await api('/api/firme/ritorno', { codice: q.google, stato: q.stato || '' });
+      toast(`Posta collegata${r.email ? ': ' + r.email : ''}.`);
+    } catch (err) { toast(err.message, true); }
+  } else if (q.google_errore) {
+    history.replaceState(null, '', '#/firme');
+    toast('Collegamento con Google non completato.', true);
+  }
+  const d = await api('/api/firme');
+  const p = d.posta;
+  const nDa = d.documenti.filter(x => x.stato === 'da_firmare').length;
+  const boxPosta = !p.configurata
+    ? `<p class="muted piccolo">Lettura automatica del codice dalla posta non configurata (manca il collegamento con Google sul server): il codice si scrive a mano.</p>`
+    : p.collegata
+      ? `<div class="riga piccolo"><span class="chip letta">Posta collegata</span><span class="muted">${esc(p.email)} · SmartDesk legge solo le mail OTP di Argo</span><button class="btn mini" id="scollega">Scollega</button></div>
+         ${p.errore ? `<div class="anteprima no">${esc(p.errore)}</div>` : ''}`
+      : `<div class="riga"><button class="btn" id="collega">Collega la posta Google</button><span class="muted piccolo">Così il codice OTP arrivato per mail si usa da solo quando premi «Firma».</span></div>`;
+  c.innerHTML = `<div class="card"><p>Verbali da firmare in DidUP (consigli, GLO, PEI, PDP). Leggi i documenti, poi premi <b>Firma</b>: SmartDesk firma <b>solo</b> il documento che scegli, mai da solo.</p>${boxPosta}</div>
+    <h2 style="margin-top:20px">${nDa ? `Da firmare (${nDa})` : 'Nessun verbale da firmare'}</h2>
+    <div class="lista">${d.documenti.length ? d.documenti.map(elemFirma).join('') : '<div class="card vuoto">Nessuna attività in DidUP.</div>'}</div>`;
+  $('#collega', c)?.addEventListener('click', async () => {
+    try { location.href = (await api('/api/firme/collega', { origine: location.origin })).url; } catch (err) { toast(err.message, true); }
+  });
+  $('#scollega', c)?.addEventListener('click', async () => {
+    if (!confirm('Scollegare la posta? SmartDesk non leggerà più i codici OTP.')) return;
+    await api('/api/firme/scollega', {}); naviga();
+  });
+  $$('[data-doc-firma]', c).forEach(b => b.onclick = () => apriDocumentiFirma(b.dataset.docFirma, b.closest('.elem')));
+  $$('[data-firma]', c).forEach(b => b.onclick = () => finestraFirma(d.documenti.find(x => x.pk === b.dataset.firma), p));
+}
+
+function elemFirma(x) {
+  const [nome, cls] = STATI_FIRMA[x.stato] || [x.stato, ''];
+  const sotto = [fd(x.data), x.classe, [x.tipo, x.categoria].filter(Boolean).join(' – ')].filter(Boolean).join(' · ');
+  const info = x.stato === 'firmato' ? `firmato il ${fd(x.firmato_il, false)}`
+    : x.stato === 'da_firmare' ? (x.codice_in_posta ? `codice arrivato nella posta (${fdt(x.codice_in_posta)})` : `codice inviato per ${x.canale || 'e-mail'} il ${fd(x.richiesta_il, false)}`) : '';
+  return `<div class="elem" style="flex-wrap:wrap"><span class="ico">${ico('firme')}</span><span class="testo"><b>${esc(x.titolo)}</b>
+      <span>${esc(sotto)}${info ? ' · ' + esc(info) : ''}</span></span>
+    <span class="destra"><span class="chip ${cls}">${nome}</span>
+      <button class="btn mini" data-doc-firma="${esc(x.pk)}">Documenti</button>
+      ${x.stato === 'da_firmare' ? `<button class="btn mini primario" data-firma="${esc(x.pk)}">Firma</button>` : ''}</span>
+    <div class="doc-firma" style="flex-basis:100%"></div></div>`;
+}
+
+async function apriDocumentiFirma(pk, el) {
+  const box = $('.doc-firma', el);
+  if (box.innerHTML) { box.innerHTML = ''; return; }
+  box.innerHTML = '<div class="muted piccolo">Caricamento…</div>';
+  try {
+    const docs = await api(`/api/firme/${pk}/documenti`);
+    box.innerHTML = docs.length ? `<div class="riga piccolo" style="margin-top:8px">${docs.map(a => `<a class="btn mini" href="${a.url}" target="_blank" rel="noopener">${ico('scarica')} ${esc(a.nome)}</a>`).join('')}</div>`
+      : '<div class="muted piccolo">Nessun documento allegato in DidUP.</div>';
+  } catch (err) { box.innerHTML = `<div class="anteprima no">${esc(err.message)}</div>`; }
+}
+
+function finestraFirma(x, posta) {
+  const auto = !!x.codice_in_posta;
+  const f = finestra(`<h2>Firma il verbale</h2>
+    <p><b>${esc(x.titolo)}</b> del ${fd(x.data)}${x.categoria ? ' – ' + esc(x.categoria) : ''}</p>
+    <p class="muted">Firmi il verbale e tutti i suoi allegati, come con «Firma documento» di DidUP. Prima apri e leggi i documenti.</p>
+    ${auto ? `<p class="anteprima ok">Il codice OTP è arrivato nella posta (${fdt(x.codice_in_posta)}): SmartDesk lo usa da solo.</p>
+      <details><summary class="piccolo">Preferisco scrivere il codice</summary>` : ''}
+    <label class="campo"><span>Codice OTP (6 cifre)${posta.collegata ? '' : ' – arrivato per ' + esc(x.canale || 'e-mail')}</span>
+      <input id="fi-otp" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" style="letter-spacing:6px;font-size:1.3em;max-width:12em"></label>
+    ${auto ? '</details>' : ''}
+    <label class="riga piccolo"><input type="checkbox" id="fi-letto"> Ho letto i documenti e firmo</label>
+    <div class="piede"><button class="btn" data-chiudi>Indietro</button><button class="btn primario" id="fi-ok">Firma</button></div>`);
+  const otp = $('#fi-otp', f.el);
+  otp.oninput = () => { otp.value = otp.value.replace(/\D/g, '').slice(0, 6); };
+  $('#fi-ok', f.el).onclick = async e => {
+    if (!$('#fi-letto', f.el).checked) { toast('Spunta «Ho letto i documenti e firmo».', true); return; }
+    if (!auto && otp.value.length !== 6) { toast('Scrivi il codice OTP di 6 cifre.', true); return; }
+    e.target.disabled = true; e.target.textContent = 'Firma in corso…';
+    try {
+      const r = await api(`/api/firme/${x.pk}/firma`, { otp: otp.value || null });
+      f.chiudi(); toast(r.messaggio || 'Documento firmato.'); naviga();
+    } catch (err) { toast(err.message, true); e.target.disabled = false; e.target.textContent = 'Firma'; }
+  };
+}
+
 // ------------------------------------------------------------------ router
 const ROTTE = [
   [/^\/?$/, vistaHome, 'home', 'Home'],
@@ -305,6 +393,7 @@ const ROTTE = [
   [/^\/bacheca$/, vistaBacheca, 'bacheca', 'Bacheca'],
   [/^\/circolare\/(\d+)$/, vistaCircolare, 'bacheca', 'Circolare'],
   [/^\/nuova-circolare$/, vistaNuovaCircolare, 'bacheca', 'Nuova circolare'],
+  [/^\/firme$/, vistaFirme, 'firme', 'Firme dei verbali'],
   [/^\/presenze$/, vistaPresenze, 'presenze', 'Presenze'],
   [/^\/documenti$/, vistaDocumenti, 'documenti', 'Documenti'],
   [/^\/gestione(?:\/([\w-]+))?$/, vistaGestione, 'gestione', 'Gestione'],

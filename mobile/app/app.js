@@ -22,6 +22,7 @@ const P = {
   luna: '<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/>',
   ok: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
   scarica: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
+  firme: '<path d="M3 21h6M14.5 4.5l5 5L9 20H4v-5z"/><path d="M12 7l5 5"/>',
   esci: '<path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10"/>',
   aggiorna: '<path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/>',
   lupo: '<path d="M5 3l4 5h6l4-5 1 7 2 3-5 3-5 5-5-5-5-3 2-3z"/>',
@@ -162,7 +163,7 @@ function esci(scaduta = false) {
 }
 
 // ------------------------------------------------------------------ impalcatura
-const VOCI = [['home', 'Home', '#/'], ['assenze', 'Assenze', '#/assenze'], ['bacheca', 'Bacheca', '#/bacheca'], ['profilo', 'Profilo', '#/profilo']];
+const VOCI = [['home', 'Home', '#/'], ['assenze', 'Assenze', '#/assenze'], ['bacheca', 'Bacheca', '#/bacheca'], ['firme', 'Firme', '#/firme'], ['profilo', 'Profilo', '#/profilo']];
 function disegnaShell() {
   const nome = `${S.nome || ''} ${S.cognome || ''}`.trim() || 'Personale';
   $('#app').innerHTML = `
@@ -195,7 +196,8 @@ function bollo(k, n) {
 }
 
 const ROTTE = [[/^\/?$/, vistaHome, 'home', 'Home'], [/^\/assenze$/, vistaAssenze, 'assenze', 'Le mie assenze'],
-               [/^\/bacheca$/, vistaBacheca, 'bacheca', 'Bacheca DidUP'], [/^\/profilo$/, vistaProfilo, 'profilo', 'Profilo']];
+               [/^\/bacheca$/, vistaBacheca, 'bacheca', 'Bacheca DidUP'], [/^\/firme$/, vistaFirme, 'firme', 'Firme dei verbali'],
+               [/^\/profilo$/, vistaProfilo, 'profilo', 'Profilo']];
 async function naviga() {
   const h = location.hash.replace(/^#/, '') || '/';
   const [percorso] = h.split('?');
@@ -427,6 +429,71 @@ function elemDidup(x) {
         ${x.ad_scadenza ? `<span class="muted piccolo">entro ${fd(x.ad_scadenza)}${scadAd ? ' (scaduto)' : ''}</span>` : ''}</div>` : ''}
     </div>
   </div>`;
+}
+
+// ------------------------------------------------------------------ firme dei verbali (DidUP, codice OTP)
+const STATI_FIRMA = { da_firmare: ['Da firmare', 'annullamento'], in_attesa: ['Codice non ancora inviato', ''],
+  votazione: ['Votazione in corso', 'inviata'], firmato: ['Firmato', 'letta'], non_richiesta: ['Firma non richiesta', ''] };
+
+async function vistaFirme(c) {
+  const r = await chiama('firme');
+  const ordine = { da_firmare: 0, in_attesa: 1, votazione: 1, non_richiesta: 1, firmato: 2 };
+  const docs = r.documenti.sort((a, b) => (ordine[a.stato] - ordine[b.stato])
+    || (a.stato === 'da_firmare' ? a.data.localeCompare(b.data) : (b.firmato_il || b.data).localeCompare(a.firmato_il || a.data)));
+  const nDa = docs.filter(x => x.stato === 'da_firmare').length;
+  bollo('firme', nDa);
+  c.innerHTML = `<p class="muted piccolo">Verbali da firmare in DidUP (consigli, GLO, PEI, PDP). Leggi i documenti, poi premi «Firma» e incolla il codice OTP arrivato per mail.</p>
+    <div class="lista">${docs.length ? docs.map(x => {
+      const [nome, cls] = STATI_FIRMA[x.stato] || [x.stato, ''];
+      const sotto = [periodoData(x.data), x.classe, [x.tipo, x.categoria].filter(Boolean).join(' – ')].filter(Boolean).join(' · ');
+      const info = x.stato === 'firmato' ? `firmato il ${periodoData(x.firmato_il)}` : x.stato === 'da_firmare' ? `codice inviato per ${x.canale || 'e-mail'}` : '';
+      return `<div class="elem"><span class="testo"><b>${esc(x.titolo)}</b><span>${esc(sotto)}${info ? ' · ' + esc(info) : ''}</span></span>
+        <span class="destra"><span class="chip ${cls}">${nome}</span>
+          <button class="btn mini" data-docs="${esc(x.pk)}">Documenti</button>
+          ${x.stato === 'da_firmare' ? `<button class="btn mini primario" data-firma="${esc(x.pk)}">Firma</button>` : ''}</span></div>`;
+    }).join('') : '<div class="card vuoto">Nessun verbale in DidUP.</div>'}</div>`;
+  $$('[data-docs]', c).forEach(b => b.onclick = () => apriDocumentiFirma(b.dataset.docs, b));
+  $$('[data-firma]', c).forEach(b => b.onclick = () => finestraFirma(docs.find(x => x.pk === b.dataset.firma)));
+}
+
+const periodoData = s => s ? new Date(s + 'T12:00').toLocaleDateString('it-IT', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+
+async function apriDocumentiFirma(pk, bottone) {
+  const vecchio = bottone.innerHTML;
+  bottone.disabled = true; bottone.textContent = 'Apro…';
+  try {
+    const r = await chiama('documentiFirma', { pk });
+    if (!r.documenti.length) throw new Error('Nessun documento allegato in DidUP.');
+    finestra(`<h2>Documenti da leggere</h2><div>${r.documenti.map(a => `<a class="allegato" href="${esc(a.url)}" target="_blank" rel="noopener">${ico('scarica')} ${esc(a.nome)}</a>`).join('')}</div>
+      <p class="muted piccolo">I link valgono pochi minuti.</p><div class="piede"><button class="btn" data-chiudi>Chiudi</button></div>`);
+  } catch (err) { toast(err.message, true); }
+  bottone.disabled = false; bottone.innerHTML = vecchio;
+}
+
+function finestraFirma(x) {
+  const f = finestra(`<h2>Firma il verbale</h2>
+    <p><b>${esc(x.titolo)}</b> del ${esc(periodoData(x.data))}${x.categoria ? ' – ' + esc(x.categoria) : ''}</p>
+    <p class="muted piccolo">Firmi il verbale e tutti i suoi allegati, come con «Firma documento» di DidUP.</p>
+    <label class="campo"><span>Codice OTP arrivato per ${esc(x.canale || 'e-mail')} (6 cifre)</span>
+      <input id="fi-otp" inputmode="numeric" autocomplete="one-time-code" maxlength="6" style="letter-spacing:6px;font-size:1.3em"></label>
+    <button class="btn mini" id="fi-incolla" type="button">Incolla dagli appunti</button>
+    <label class="riga piccolo" style="margin-top:10px"><input type="checkbox" id="fi-letto"> Ho letto i documenti e firmo</label>
+    <div class="piede"><button class="btn" data-chiudi>Indietro</button><button class="btn primario" id="fi-ok">Firma</button></div>`);
+  const otp = $('#fi-otp', f.el);
+  const pulisci = t => (String(t).match(/\b\d{6}\b/) || [String(t).replace(/\D/g, '')])[0].slice(0, 6);
+  otp.oninput = () => { otp.value = pulisci(otp.value); };
+  $('#fi-incolla', f.el).onclick = async () => {
+    try { otp.value = pulisci(await navigator.clipboard.readText()); } catch { toast('Tieni premuto nel campo e scegli «Incolla».', true); }
+  };
+  $('#fi-ok', f.el).onclick = async e => {
+    if (!$('#fi-letto', f.el).checked) { toast('Spunta «Ho letto i documenti e firmo».', true); return; }
+    if (otp.value.length !== 6) { toast('Scrivi il codice OTP di 6 cifre.', true); return; }
+    e.target.disabled = true; e.target.textContent = 'Firma in corso…';
+    try {
+      const r = await chiama('firma', { pk: x.pk, otp: otp.value });
+      f.chiudi(); toast(r.messaggio || 'Documento firmato.'); naviga();
+    } catch (err) { toast(err.message, true); e.target.disabled = false; e.target.textContent = 'Firma'; }
+  };
 }
 
 async function apriAllegati(pk, bottone) {

@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>SmartDesk – collegamento con Google</title>
+<style>
+  body { font-family: system-ui, sans-serif; background: #0f0a1e; color: #eee; display: grid; place-items: center; min-height: 100vh; margin: 0; padding: 16px; box-sizing: border-box; }
+  .card { max-width: 420px; background: #1b1430; border: 1px solid #3b2a6b; border-radius: 16px; padding: 24px; text-align: center; }
+  a { color: #b794f6; }
+</style>
+</head>
+<body>
+<div class="card"><h1 style="font-size:1.2rem">SmartDesk</h1><p id="msg">Torno a SmartDesk…</p></div>
+<script>
+/* Ritorno dal collegamento con Google: la pagina rimanda il codice (monouso, inutile senza la chiave del server)
+   all'indirizzo di SmartDesk scritto nello «state», nel frammento (#) che non arriva a nessun server. */
+(function () {
+  var q = new URLSearchParams(location.search);
+  var stato = q.get('state') || '', codice = q.get('code'), errore = q.get('error');
+  history.replaceState(null, '', location.pathname);
+  var parte = stato.split('.')[1] || '', origine = '';
+  try { origine = atob(parte.replace(/-/g, '+').replace(/_/g, '/')); } catch (e) { origine = ''; }
+  if (!/^https?:\/\/[A-Za-z0-9.:\[\]-]+$/.test(origine)) {
+    document.getElementById('msg').textContent = 'Collegamento non valido: torna a SmartDesk e riprova.';
+    return;
+  }
+  var dest = origine + '/#/firme?' + (codice
+    ? 'google=' + encodeURIComponent(codice) + '&stato=' + encodeURIComponent(stato)
+    : 'google_errore=' + encodeURIComponent(errore || 'annullato'));
+  location.replace(dest);
+})();
+</script>
+</body>
+</html>

@@ -8,6 +8,7 @@ import base64
 import hashlib
 import http.cookiejar
 import json
+import os
 import re
 import secrets
 import urllib.error
@@ -283,6 +284,142 @@ def conferma_didup(s, messaggio, adesione=None):
         "flgAdesione": adesione if adesione is not None else messaggio.get("flgAdesione"),
         "downloadEffettuato": True})
     return file
+
+
+# ---------------------------------------------------------------- firma OTP dei verbali (PEI, PDP, organi collegiali)
+# Come DidUP > Documenti da firmare: la scuola manda per e-mail (o SMS) un codice OTP di 6 cifre; il dipendente
+# lo inserisce e firma il verbale dell'attività con tutti gli allegati.
+DOC_TIPO = {"H": "PEI", "D": "PDP"}
+DOC_STATI_PEI = {"P": "PEI provvisorio", "R": "Prima sottoscrizione", "F": "Verifica intermedia", "X": "Verifica finale"}
+DOC_STATI_PDP = {"B": "Stesura preliminare (bozza)", "P": "Approvazione del PDP", "F": "Verifica intermedia",
+                 "X": "Verifica finale"}
+
+
+def _didup_grezzo(s, servizio, corpo, testo=False):
+    """Chiamata DidUP che risponde con una lista JSON (o con un testo, es. un link di download)."""
+    h = {"User-Agent": AGENTE, "Accept": "application/json, text/plain", "Origin": PORTALE, "Referer": PORTALE + "/voti/",
+         "Content-Type": "application/json"}
+    h.update(_didup_h(s["token"], s["uid"], s["anno"]))
+    req = urllib.request.Request(DIDUP_API + servizio, data=json.dumps(corpo).encode(), headers=h, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            t = r.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        if e.code == 401:
+            raise ErroreArgo("DidUP: sessione scaduta, rientra con le credenziali Argo")
+        spiega = _motivo_argo(e)
+        raise ErroreArgo(f"DidUP: {spiega}" if spiega else f"DidUP ha risposto {e.code} a «{servizio}»")
+    except (urllib.error.URLError, TimeoutError, OSError):
+        raise ErroreArgo("DidUP non è raggiungibile")
+    if testo:
+        t = t.strip()
+        return json.loads(t) if t[:1] in ('"', "{") else t
+    try:
+        return json.loads(t or "null")
+    except ValueError:
+        raise ErroreArgo(f"risposta non leggibile da «{servizio}»")
+
+
+def stato_firma(d):
+    """Lo stato della firma di un'attività, come lo scrive DidUP: firmato, da_firmare (codice inviato),
+    in_attesa (codice non ancora inviato), non_richiesta, votazione."""
+    if d.get("flgPei") == "V" and d.get("flgStato") == "A":
+        return "votazione"
+    if d.get("datFirmaVerbale"):
+        return "firmato"
+    f = d.get("flgRichiestaFirma")
+    if f in ("S", "M"):
+        return "da_firmare"
+    if f == "N":
+        return "non_richiesta"
+    return "in_attesa"
+
+
+def documenti_da_firmare(s, stato=True):
+    """Le attività di DidUP > Documenti da firmare (verbali di consigli, GLO, PEI, PDP...) con lo stato della firma.
+    Lo stato si legge per ogni attività non ancora firmata (comunicazioni/stato-partecipante), come fa DidUP
+    aprendo il dettaglio."""
+    elenco = _didup_grezzo(s, "comunicazioni/attivita-per-anagrafe", {"numAnno": s["anno"]}) or []
+    out = []
+    for d in elenco if isinstance(elenco, list) else []:
+        if not isinstance(d, dict) or not d.get("pk"):
+            continue
+        if stato and not d.get("datFirmaVerbale"):
+            try:
+                extra = _didup_grezzo(s, "comunicazioni/stato-partecipante", {"pkAttivita": d["pk"]}) or {}
+                if isinstance(extra, dict):
+                    d.update({k: v for k, v in extra.items() if k != "pk"})
+            except ErroreArgo:
+                pass
+        al = d.get("alunno") or {}
+        tipo = DOC_TIPO.get(d.get("flgPei") or "")
+        categoria = (DOC_STATI_PEI if d.get("flgPei") == "H" else DOC_STATI_PDP if d.get("flgPei") == "D" else {}).get(
+            d.get("flgStatoPei") or "") or ((d.get("twsxMeetCategorie") or {}).get("desCategoria") or "")
+        out.append({
+            "pk": str(d["pk"]), "titolo": d.get("desDescrizione") or "", "data": str(d.get("datAttivita") or "")[:10],
+            "ora_inizio": d.get("oraInizio") or "", "ora_fine": d.get("oraFine") or "", "tipo": tipo or "",
+            "categoria": categoria, "classe": (d.get("tscuClassiInterne") or {}).get("desClasseFull") or "",
+            "iniziali": ((al.get("desNome") or " ")[:1] + "." + (al.get("desCognome") or " ")[:1] + ".") if al else "",
+            "stato": stato_firma(d), "canale": {"S": "SMS", "M": "e-mail"}.get(d.get("flgRichiestaFirma") or "", ""),
+            "richiesta_il": str(d.get("datRichiestaFirma") or "")[:10],
+            "firmato_il": str(d.get("datFirmaVerbale") or "")[:10],
+            "verbale": d.get("desFilePdf") or "", "nome_verbale": d.get("desVerbale") or "",
+            "pei_pdp": d.get("desFilePei") or ""})
+    return out
+
+
+def allegati_attivita(s, pk):
+    """Documenti da leggere prima della firma: verbale, PEI/PDP dell'alunno e altri allegati dell'attività."""
+    d = next((x for x in documenti_da_firmare(s, stato=False) if x["pk"] == str(pk)), None)
+    if not d:
+        raise ErroreArgo("attività non trovata tra i documenti da firmare di DidUP")
+    out = []
+    if d["verbale"]:
+        out.append({"nome": d["nome_verbale"] or "Verbale", "file": d["verbale"], "tipo": "V", "pk": d["pk"]})
+    if d["tipo"]:
+        out.append({"nome": d["tipo"] + (" " + d["iniziali"] if d["iniziali"] else ""), "file": d["pei_pdp"] or d["tipo"],
+                    "tipo": "PEI", "pk": d["pk"]})
+    allegati = _didup_grezzo(s, "comunicazioni/allegati-meet", {"pkAttivita": d["pk"]}) or []
+    for a in allegati if isinstance(allegati, list) else []:
+        if isinstance(a, dict) and a.get("pk"):
+            out.append({"nome": a.get("desAllegato") or a.get("desFile") or "allegato", "file": a.get("desFile") or "",
+                        "tipo": "F", "pk": str(a["pk"])})
+    return out
+
+
+def scarica_documento_attivita(s, pk_attivita, allegato):
+    """Scarica un documento dell'attività come il pulsante di DidUP: chiede il link e scarica il file.
+    Restituisce (nome, contenuto)."""
+    if allegato["tipo"] == "PEI":
+        url = _didup_grezzo(s, "comunicazioni/download-pei", {"pkAttivita": pk_attivita}, testo=True)
+    else:
+        url = _didup_grezzo(s, "comunicazioni/download-file",
+                            {"pkAllegato": allegato["pk"], "tipoAllegato": allegato["tipo"]}, testo=True)
+    if isinstance(url, dict):
+        url = url.get("url") or url.get("data") or ""
+    if not isinstance(url, str) or not url.startswith("http"):
+        raise ErroreArgo(f"DidUP non ha dato il link di «{allegato['nome']}»")
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": AGENTE}), timeout=60) as r:
+            dati = r.read(30 * 1024 * 1024)
+    except (urllib.error.URLError, TimeoutError, OSError):
+        raise ErroreArgo(f"download di «{allegato['nome']}» non riuscito")
+    nome = os.path.basename(allegato.get("file") or allegato["nome"]) or "documento"
+    if "." not in nome[-6:] and dati[:4] == b"%PDF":
+        nome += ".pdf"
+    return nome, dati
+
+
+def firma_otp(s, pk_attivita, otp):
+    """Firma il verbale dell'attività (e i suoi allegati) con il codice OTP, come «Firma documento» di DidUP."""
+    otp = re.sub(r"\D", "", str(otp or ""))
+    if len(otp) != 6:
+        raise ErroreArgo("il codice OTP deve avere 6 cifre")
+    r = _didup_grezzo(s, "comunicazioni/firma-otp", {"pkAttivita": str(pk_attivita), "otp": otp}) or {}
+    if not isinstance(r, dict) or not r.get("success"):
+        spiega = (r.get("message") or r.get("msg")) if isinstance(r, dict) else ""
+        raise ErroreArgo("DidUP non ha accettato la firma" + (f": {spiega}" if spiega else ""))
+    return r.get("message") or "Documento firmato"
 
 
 def leggi_personale(op, utente, password):

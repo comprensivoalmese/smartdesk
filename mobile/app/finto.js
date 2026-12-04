@@ -15,6 +15,11 @@
       { inizio: `${a0}-10-22`, fine: `${a0}-10-22`, giorni: 1, ore: 0, oraria: false, tipo: 'motivi_personali', descrizione: 'Permesso per motivi personali o familiari', richiesta: 'R2' },
       { inizio: `${a0}-11-03`, fine: `${a0}-11-03`, giorni: 1, ore: 0, oraria: false, tipo: 'altro', descrizione: 'Assenza per malattia', richiesta: '' },
     ],
+    firme: [
+      { pk: 'F1', titolo: 'PDP T.F.', data: `${a0}-10-30`, tipo: 'PDP', categoria: 'Approvazione del PDP', classe: '2B secondaria', iniziali: 'T.F.', stato: 'da_firmare', canale: 'e-mail', richiesta_il: g(0), firmato_il: '' },
+      { pk: 'F2', titolo: 'Consiglio di classe 2B', data: g(-3), tipo: '', categoria: 'Consiglio di classe', classe: '', iniziali: '', stato: 'in_attesa', canale: '', richiesta_il: '', firmato_il: '' },
+      { pk: 'F3', titolo: 'PEI M.R.', data: `${a0}-10-20`, tipo: 'PEI', categoria: 'Prima sottoscrizione', classe: '', iniziali: 'M.R.', stato: 'firmato', canale: 'e-mail', richiesta_il: `${a0}-10-21`, firmato_il: `${a0}-10-25` },
+    ],
     bacheca: [
       { pk: 'A1', titolo: 'Circolare n. 110 – Corsi Piano Estate: avvio e iscritti', categoria: 'Circolari', data: g(-1), n_allegati: 1, pv_richiesta: true, pv_fatta: false, ad_richiesta: false },
       { pk: 'A2', titolo: 'Circolare n. 106 – Assemblea sindacale di lunedì', categoria: 'Circolari', data: g(-2), n_allegati: 1, pv_richiesta: true, pv_fatta: false, ad_richiesta: true, ad_fatta: false, ad_scadenza: g(1), ad_modificabile: true },
@@ -35,6 +40,15 @@
         if (!c.utente || !c.password) return errore('Scrivi nome utente e password di Argo.');
         return { ok: true, sessione: 'prova', nome: 'Giulia', cognome: 'Rinaldi', dati: dati() };
       case 'dati': return { ok: true, dati: dati() };
+      case 'firme': return { ok: true, documenti: stato.firme.map(x => ({ ...x })) };
+      case 'documentiFirma': return { ok: true, documenti: [{ nome: 'Verbale GLO', url: 'about:blank' }, { nome: 'PDP T.F.', url: 'about:blank' }] };
+      case 'firma': {
+        const x = stato.firme.find(y => y.pk === c.pk);
+        if (!x || x.stato !== 'da_firmare') return errore('Documento non da firmare.');
+        if (c.otp !== '123456') return errore('DidUP non ha accettato la firma: Codice OTP errato', 502);
+        Object.assign(x, { stato: 'firmato', firmato_il: g(0) });
+        return { ok: true, messaggio: 'Firma apposta correttamente' };
+      }
       case 'annulla': {
         const r = stato.richieste.find(x => x.id === c.richiesta);
         if (!r || !r.annullabile) return errore('Richiesta non trovata.');

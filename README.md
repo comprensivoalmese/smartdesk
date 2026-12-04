@@ -75,6 +75,33 @@ L'app per telefono (`mobile/app`) entra in Argo attraverso un servizio Google Ap
 - Correzione delle timbrature (con motivo; non sulle proprie).
 - Impostazioni: nome scuola, settimana corta, patrono, timbrature per i docenti.
 
+## Firma dei verbali con codice OTP (PEI, PDP, organi collegiali)
+
+La pagina **Firme dei verbali** mostra le attività di DidUP > Documenti da firmare (consigli, GLO, PEI, PDP).
+Per ognuna si aprono il verbale, il PEI/PDP e gli allegati; poi si preme **Firma** e si spunta
+«Ho letto i documenti e firmo». SmartDesk firma **solo** il documento scelto dalla persona, mai da solo.
+
+Il codice OTP lo manda la scuola da `comunicazioni-scuola@portaleargo.it` con oggetto
+«Invio OTP per Attivita: <attività> del <AAAA-MM-GG>». SmartDesk riconosce l'attività da titolo e data.
+
+- **Sul PC**: con «Collega la posta Google» SmartDesk legge (solo lettura) le mail OTP di Argo e usa da solo
+  il codice più recente dell'attività: non serve copiarlo. Si può sempre scrivere il codice a mano.
+- **Sul telefono**: il codice si incolla dalla mail (il servizio Google della scuola non può leggere la posta personale).
+
+### Configurare il collegamento con Google (una volta, sul server)
+
+1. Google Cloud Console (account della scuola) > nuovo progetto, per esempio «SmartDesk».
+2. *API e servizi > Libreria*: abilitare **Gmail API**.
+3. *Schermata di consenso OAuth*: tipo **Interno** (solo account della scuola), ambito `gmail.readonly`.
+4. *Credenziali > Crea credenziali > ID client OAuth*, tipo **Applicazione web**, URI di reindirizzamento autorizzato:
+   `https://comprensivoalmese.github.io/smartdesk/google.html`
+5. Scaricare il JSON del client e salvarlo come `dati\google-oauth.json` (la cartella `dati` non va mai su git).
+6. Riavviare SmartDesk.
+
+La pagina su GitHub Pages rimanda il codice di Google all'indirizzo di SmartDesk da cui si è partiti
+(funziona anche con l'indirizzo di rete della scuola). Il permesso resta nel database di SmartDesk;
+«Scollega» lo revoca. I codici OTP non vengono salvati: si rileggono dalla posta al momento della firma.
+
 ## Collaudo
 
 ```

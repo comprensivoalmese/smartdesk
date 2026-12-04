@@ -57,6 +57,9 @@ var AZIONI = {
   bacheca: function (c) { var s = sessione(c); return bachecaNormalizzata(s); },
   conferma: azioneConferma,
   allegati: azioneAllegati,
+  firme: function (c) { var s = sessione(c); return { documenti: documentiDaFirmare(s, true) }; },
+  documentiFirma: azioneDocumentiFirma,
+  firma: azioneFirma,
   esci: function (c) { if (c.sessione) CacheService.getScriptCache().remove('s:' + c.sessione); return {}; }
 };
 
@@ -488,6 +491,93 @@ function azioneAllegati(c) {
   var s = sessione(c);
   trovaMessaggio(s, c.pk);
   return { allegati: linkAllegati(s, c.pk) };
+}
+
+// ------------------------------------------------------------------ firma OTP dei verbali (PEI, PDP, organi collegiali)
+// Come DidUP > Documenti da firmare: la scuola manda per e-mail o SMS un codice OTP di 6 cifre; la persona lo scrive
+// (qui lo incolla dalla mail) e firma il verbale con tutti gli allegati. Si firma solo su richiesta, un documento alla volta.
+var DOC_TIPO = { H: 'PEI', D: 'PDP' };
+var DOC_STATI = { H: { P: 'PEI provvisorio', R: 'Prima sottoscrizione', F: 'Verifica intermedia', X: 'Verifica finale' },
+                  D: { B: 'Stesura preliminare (bozza)', P: 'Approvazione del PDP', F: 'Verifica intermedia', X: 'Verifica finale' } };
+
+/** Chiamata DidUP che risponde con una lista o con un testo (link di download). */
+function didupGrezzo(s, servizio, corpo, testo) {
+  if (!s.didup) throw new ErroreArgo('DidUP non è collegato: entra di nuovo con le credenziali Argo.', 409);
+  var h = Object.assign({ 'User-Agent': AGENTE, Accept: 'application/json, text/plain', Origin: PORTALE, Referer: PORTALE + '/voti/' },
+                        hDidup(s.didup.token, s.didup.uid, s.didup.anno));
+  var r;
+  try { r = UrlFetchApp.fetch(DIDUP_API + servizio, { method: 'post', contentType: 'application/json', payload: JSON.stringify(corpo),
+                                                       headers: h, muteHttpExceptions: true }); }
+  catch (err) { throw new ErroreArgo('DidUP non è raggiungibile in questo momento.', 502); }
+  var stato = r.getResponseCode(), t = r.getContentText() || '';
+  if (stato === 401) throw new ErroreArgo('Sessione Argo scaduta: entra di nuovo con le credenziali Argo.', 401);
+  if (stato >= 400) { var sp = motivoArgo(t); throw new ErroreArgo(sp ? 'DidUP: ' + sp : 'DidUP ha risposto ' + stato + ' a «' + servizio + '»', 502); }
+  t = t.trim();
+  if (testo) { try { return /^["{]/.test(t) ? JSON.parse(t) : t; } catch (err) { return t; } }
+  try { return JSON.parse(t || 'null'); } catch (err) { throw new ErroreArgo('Risposta non leggibile da «' + servizio + '»', 502); }
+}
+
+function statoFirma(d) {
+  if (d.flgPei === 'V' && d.flgStato === 'A') return 'votazione';
+  if (d.datFirmaVerbale) return 'firmato';
+  if (d.flgRichiestaFirma === 'S' || d.flgRichiestaFirma === 'M') return 'da_firmare';
+  if (d.flgRichiestaFirma === 'N') return 'non_richiesta';
+  return 'in_attesa';
+}
+
+function documentiDaFirmare(s, conStato) {
+  var elenco = didupGrezzo(s, 'comunicazioni/attivita-per-anagrafe', { numAnno: s.didup.anno }) || [];
+  if (!Array.isArray(elenco)) elenco = [];
+  return elenco.filter(function (d) { return d && d.pk; }).map(function (d) {
+    if (conStato && !d.datFirmaVerbale) {
+      try {
+        var extra = didupGrezzo(s, 'comunicazioni/stato-partecipante', { pkAttivita: d.pk }) || {};
+        Object.keys(extra).forEach(function (k) { if (k !== 'pk') d[k] = extra[k]; });
+      } catch (err) { /* lo stato resta quello dell'elenco */ }
+    }
+    var al = d.alunno || null;
+    return { pk: String(d.pk), titolo: d.desDescrizione || '', data: dataIso(d.datAttivita), tipo: DOC_TIPO[d.flgPei] || '',
+             categoria: ((DOC_STATI[d.flgPei] || {})[d.flgStatoPei]) || ((d.twsxMeetCategorie || {}).desCategoria || ''),
+             classe: (d.tscuClassiInterne || {}).desClasseFull || '',
+             iniziali: al ? String(al.desNome || ' ').charAt(0) + '.' + String(al.desCognome || ' ').charAt(0) + '.' : '',
+             stato: statoFirma(d), canale: { S: 'SMS', M: 'e-mail' }[d.flgRichiestaFirma] || '',
+             richiesta_il: dataIso(d.datRichiestaFirma), firmato_il: dataIso(d.datFirmaVerbale),
+             verbale: d.desFilePdf || '', nome_verbale: d.desVerbale || '' };
+  });
+}
+
+function trovaDocumento(s, pk, conStato) {
+  var d = documentiDaFirmare(s, conStato).filter(function (x) { return x.pk === String(pk); })[0];
+  if (!d) throw new ErroreArgo('Documento non trovato tra quelli da firmare in DidUP.', 404);
+  return d;
+}
+
+/** Link freschi (valgono pochi minuti) per leggere verbale, PEI/PDP e allegati prima di firmare. */
+function azioneDocumentiFirma(c) {
+  var s = sessione(c), d = trovaDocumento(s, c.pk, false), out = [];
+  var link = function (servizio, corpo) {
+    var u = didupGrezzo(s, servizio, corpo, true);
+    if (u && typeof u === 'object') u = u.url || u.data || '';
+    return /^https?:/.test(String(u || '')) ? String(u) : '';
+  };
+  if (d.verbale) out.push({ nome: d.nome_verbale || 'Verbale', url: link('comunicazioni/download-file', { pkAllegato: d.pk, tipoAllegato: 'V' }) });
+  if (d.tipo) out.push({ nome: d.tipo + (d.iniziali ? ' ' + d.iniziali : ''), url: link('comunicazioni/download-pei', { pkAttivita: d.pk }) });
+  var allegati = didupGrezzo(s, 'comunicazioni/allegati-meet', { pkAttivita: d.pk }) || [];
+  (Array.isArray(allegati) ? allegati : []).forEach(function (a) {
+    if (a && a.pk) out.push({ nome: a.desAllegato || a.desFile || 'allegato', url: link('comunicazioni/download-file', { pkAllegato: a.pk, tipoAllegato: 'F' }) });
+  });
+  return { documenti: out.filter(function (x) { return x.url; }) };
+}
+
+function azioneFirma(c) {
+  var s = sessione(c), d = trovaDocumento(s, c.pk, true);
+  if (d.stato === 'firmato') throw new ErroreArgo('Hai già firmato questo documento il ' + d.firmato_il + '.');
+  if (d.stato !== 'da_firmare') throw new ErroreArgo('Per questo documento la segreteria non ha ancora mandato il codice OTP.');
+  var otp = String(c.otp || '').replace(/\D/g, '');
+  if (otp.length !== 6) throw new ErroreArgo('Il codice OTP deve avere 6 cifre.');
+  var r = didupGrezzo(s, 'comunicazioni/firma-otp', { pkAttivita: d.pk, otp: otp }) || {};
+  if (!r.success) throw new ErroreArgo('DidUP non ha accettato la firma' + (r.message || r.msg ? ': ' + (r.message || r.msg) : ''), 502);
+  return { messaggio: r.message || 'Documento firmato' };
 }
 
 /** Prova senza credenziali (dall'editor): la pagina di accesso di Argo risponde e ha ancora il modulo loginForm. */
