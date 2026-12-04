@@ -4,13 +4,13 @@
  * Web app pubblicata con «Esegui come: utente che accede» e «Chi può accedere: chiunque nel dominio»:
  * ognuno entra con il proprio account Google (nella pagina di Google, mai in SmartDesk) e lo script legge
  * solo la sua posta, solo le mail di comunicazioni-scuola@portaleargo.it, in sola lettura (gmail.readonly).
+ * Usa il servizio avanzato «Gmail» di Apps Script (Servizi > Gmail API): si attiva dall'editor, senza Cloud Console.
  * Non salva niente: mostra il codice e, con un clic, lo riporta in SmartDesk.
  *
  * Parametri (tutti facoltativi): titolo, data (AAAA-MM-GG) e richiesta (AAAA-MM-GG) dell'attività da firmare,
  * pk (codice DidUP dell'attività), torna (indirizzo di SmartDesk a cui tornare).
  */
 var MITTENTE = 'comunicazioni-scuola@portaleargo.it';
-var GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me/';
 // Indirizzi di SmartDesk a cui si può tornare: l'app su GitHub Pages, il PC (localhost) e la rete della scuola.
 var TORNA_OK = /^(https:\/\/comprensivoalmese\.github\.io\/smartdesk\/[\w\/.-]*|https?:\/\/(localhost|127\.0\.0\.1|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)(:\d+)?\/[\w\/.-]*)$/;
 
@@ -28,7 +28,7 @@ function doGet(e) {
       return encodeURIComponent(k) + '=' + encodeURIComponent(p[k]);
     }).join('&'));
   try {
-    t.email = chiama('profile').emailAddress || '';
+    t.email = gmail(function () { return Gmail.Users.getProfile('me'); }).emailAddress || '';
     var mail = mailOtp();
     var richiesta = /^\d{4}-\d{2}-\d{2}$/.test(p.richiesta || '') ? p.richiesta : '';
     t.trovata = t.titolo ? abbina(mail, t.titolo, t.data, richiesta) : null;
@@ -43,22 +43,21 @@ function doGet(e) {
     .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.DEFAULT);
 }
 
-function chiama(percorso) {
-  var r = UrlFetchApp.fetch(GMAIL + percorso, {
-    headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, muteHttpExceptions: true });
-  if (r.getResponseCode() !== 200) {
-    throw new Error('Gmail non risponde (' + r.getResponseCode() + '). Riprova tra poco.');
+function gmail(f) {
+  try {
+    return f();
+  } catch (err) {
+    throw new Error('Gmail non risponde: ' + String(err.message || err).slice(0, 300));
   }
-  return JSON.parse(r.getContentText());
 }
 
 /** Le mail OTP di Argo degli ultimi 60 giorni, dalla più recente: [{titolo, data, codice, gentile, ricevuta}]. */
 function mailOtp() {
   var q = 'from:' + MITTENTE + ' subject:"Invio OTP" newer_than:60d';
-  var el = chiama('messages?maxResults=25&q=' + encodeURIComponent(q)).messages || [];
+  var el = gmail(function () { return Gmail.Users.Messages.list('me', { q: q, maxResults: 25 }); }).messages || [];
   var out = [];
   el.forEach(function (m) {
-    var msg = chiama('messages/' + m.id + '?format=full');
+    var msg = gmail(function () { return Gmail.Users.Messages.get('me', m.id, { format: 'full' }); });
     var oggetto = ((msg.payload.headers || []).filter(function (h) { return /^subject$/i.test(h.name); })[0] || {}).value || '';
     var testo = testoDi(msg.payload);
     var o = /Invio OTP per Attivit[aà']*\s*:\s*(.+?)\s+del\s+(\d{4}-\d{2}-\d{2})\s*$/i.exec(oggetto);
@@ -80,7 +79,9 @@ function testoDi(parte) {
   var testi = [];
   (function giro(p) {
     if (p.body && p.body.data && /^text\//.test(p.mimeType || '')) {
-      var s = Utilities.newBlob(Utilities.base64DecodeWebSafe(p.body.data)).getDataAsString('UTF-8');
+      // il servizio avanzato da' i byte gia' decodificati; l'API REST una stringa base64 web-safe
+      var byte = typeof p.body.data === 'string' ? Utilities.base64DecodeWebSafe(p.body.data) : p.body.data;
+      var s = Utilities.newBlob(byte).getDataAsString('UTF-8');
       if (/html/.test(p.mimeType)) {
         s = s.replace(/<br\s*\/?>|<\/p>|<\/div>/gi, '\n').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ')
           .replace(/&agrave;/g, 'à').replace(/&amp;/g, '&');

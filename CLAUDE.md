@@ -64,8 +64,8 @@ documenti personali, gestione). Creata il 14/11/2026 per Andrea Giorda. Si lavor
   firma `comunicazioni/firma-otp` {pkAttivita, otp} -> {success, message}. flgPei H=PEI, D=PDP, V=votazione.
 - Mail OTP: da comunicazioni-scuola@portaleargo.it, oggetto "Invio OTP per Attivita: <titolo> del <AAAA-MM-GG>", testo "Gentile COGNOME NOME ... Codice: 123456".
 - Codice dalla posta: tolto il collegamento Gmail via Google Cloud (Cloud Console chiede la verifica in 2 passaggi,
-  l'utente non vuole costi). Ora Apps Script **SmartDesk posta** (`mobile/script-posta`, USER_ACCESSING + DOMAIN,
-  gmail.readonly via UrlFetchApp): pulsante «Prendi il codice dalla mia posta» su PC (`POSTA_SCRIPT` in server.py /
+  l'utente non vuole costi). Ora Apps Script **SmartDesk posta** (`mobile/script-posta`, USER_ACCESSING + DOMAIN, servizio avanzato Gmail v1 (con UrlFetch REST dava 403: Gmail API non attiva nel progetto Cloud predefinito),
+  gmail.readonly): pulsante «Prendi il codice dalla mia posta» su PC (`POSTA_SCRIPT` in server.py /
   env SMARTDESK_POSTA) e telefono (`SMARTDESK_POSTA` in config.js); torna con `#/firme?firma=<pk>&otp=<codice>`,
   la firma resta su click + spunta "Ho letto". L'utente voleva far scrivere user/password Google in SmartDesk:
   spiegato che non si puo' (si entra solo dalla pagina di Google, anche con "Entra con un altro account").
