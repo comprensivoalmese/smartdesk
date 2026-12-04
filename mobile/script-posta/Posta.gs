@@ -17,12 +17,14 @@ var TORNA_OK = /^(https:\/\/comprensivoalmese\.github\.io\/smartdesk\/[\w\/.-]*|
 function doGet(e) {
   var p = (e && e.parameter) || {};
   var torna = TORNA_OK.test(p.torna || '') ? p.torna : '';
-  var pk = /^[\w-]{1,40}$/.test(p.pk || '') ? p.pk : '';
+  var pk = /^[\w.:=+-]{1,200}$/.test(p.pk || '') ? p.pk : '';
   var t = HtmlService.createTemplate(PAGINA);
   t.titolo = String(p.titolo || '').slice(0, 200);
   t.data = /^\d{4}-\d{2}-\d{2}$/.test(p.data || '') ? p.data : '';
   t.torna = torna;
   t.pk = pk;
+  // perche' non si puo' tornare a SmartDesk (si vede in piccolo, per capire i problemi)
+  t.motivo = !p.torna ? 'manca l\'indirizzo di SmartDesk' : !torna ? 'indirizzo di SmartDesk non accettato: ' + String(p.torna).slice(0, 80) : '';
   t.cambia = 'https://accounts.google.com/AccountChooser?continue=' +
     encodeURIComponent(ScriptApp.getService().getUrl() + '?' + Object.keys(p).map(function (k) {
       return encodeURIComponent(k) + '=' + encodeURIComponent(p[k]);
@@ -113,7 +115,7 @@ function quando(d) {
 }
 
 function link(torna, pk, codice) {
-  return torna + '#/firme?firma=' + encodeURIComponent(pk) + '&otp=' + codice;
+  return torna + '#/firme?' + (pk ? 'firma=' + encodeURIComponent(pk) + '&' : '') + 'otp=' + codice;
 }
 
 var PAGINA = [
@@ -121,7 +123,9 @@ var PAGINA = [
   'body{font-family:system-ui,Segoe UI,Roboto,sans-serif;margin:0;background:#f5f3fb;color:#221c35}',
   '.box{max-width:520px;margin:24px auto;background:#fff;border-radius:14px;padding:22px;box-shadow:0 2px 12px #0001}',
   'h1{font-size:1.2em;color:#5b3fb5;margin:0 0 10px}.muted{color:#6b6680;font-size:.9em}',
-  '.codice{font-size:2.2em;letter-spacing:8px;font-weight:700;text-align:center;margin:14px 0;color:#221c35}',
+  '.codice{display:block;font-size:2.2em;letter-spacing:8px;font-weight:700;text-align:center;margin:14px 0;color:#221c35;',
+  'text-decoration:none;border:2px dashed #c9bdf2;border-radius:12px;padding:8px;cursor:pointer}.codice:hover{background:#f1edfd;border-color:#6d4fd1}',
+  'a.cod{color:#4a3a8c;font-weight:700;cursor:pointer}',
   '.btn{display:inline-block;background:#6d4fd1;color:#fff;text-decoration:none;padding:11px 18px;border-radius:10px;font-weight:600}',
   '.btn.sec{background:#ece8f8;color:#4a3a8c}.riga{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}',
   '.no{background:#fdecec;color:#8a1f1f;padding:10px;border-radius:8px}.voce{border-top:1px solid #eee;padding:10px 0}',
@@ -131,17 +135,27 @@ var PAGINA = [
   '<? if (errore) { ?><p class="no"><?= errore ?></p><? } ?>',
   '<? if (trovata) { ?>',
   '  <p><b><?= trovata.titolo ?></b><? if (trovata.data) { ?> del <?= trovata.data.split("-").reverse().join("/") ?><? } ?></p>',
-  '  <div class="codice"><?= trovata.codice ?></div>',
-  '  <p class="muted">Mail arrivata il <?= quando(trovata.ricevuta) ?>.</p>',
-  '  <div class="riga"><? if (torna && pk) { ?><a class="btn" href="<?= link(torna, pk, trovata.codice) ?>">Torna a SmartDesk con il codice</a><? } ?></div>',
+  '  <? if (torna) { ?><a class="codice" href="<?= link(torna, pk, trovata.codice) ?>" title="Inserisci il codice nella firma"><?= trovata.codice ?></a>',
+  '  <p class="muted">Clicca sul codice per inserirlo nella firma di SmartDesk. Mail arrivata il <?= quando(trovata.ricevuta) ?>.</p>',
+  '  <div class="riga"><a class="btn" href="<?= link(torna, pk, trovata.codice) ?>">Torna a SmartDesk con il codice</a></div>',
+  '  <? } else { ?><a class="codice" data-copia="<?= trovata.codice ?>"><?= trovata.codice ?></a>',
+  '  <p class="muted">Clicca sul codice per copiarlo, poi incollalo nella firma. Mail arrivata il <?= quando(trovata.ricevuta) ?>.</p><? } ?>',
   '<? } else { ?>',
   '  <? if (titolo) { ?><p>Nessuna mail con il codice per <b><?= titolo ?></b><? if (data) { ?> del <?= data.split("-").reverse().join("/") ?><? } ?>.</p>',
   '  <p class="muted">La mail può tardare qualche minuto: ricarica la pagina. Oppure sei entrato con un altro account.</p><? } ?>',
   '  <? if (altre.length) { ?><p class="muted">Ultimi codici arrivati:</p>',
-  '    <? for (var i = 0; i < altre.length; i++) { ?><div class="voce"><b><?= altre[i].codice ?></b> · <?= altre[i].titolo ?> · <span class="muted"><?= quando(altre[i].ricevuta) ?></span></div><? } ?>',
+  '    <? for (var i = 0; i < altre.length; i++) { ?><div class="voce"><? if (torna) { ?><a class="cod" href="<?= link(torna, pk, altre[i].codice) ?>"><?= altre[i].codice ?></a><? } else { ?><a class="cod" data-copia="<?= altre[i].codice ?>"><?= altre[i].codice ?></a><? } ?> · <?= altre[i].titolo ?> · <span class="muted"><?= quando(altre[i].ricevuta) ?></span></div><? } ?>',
   '  <? } else if (!errore) { ?><p class="muted">Nessuna mail OTP di Argo negli ultimi 60 giorni.</p><? } ?>',
   '  <div class="riga"><? if (torna) { ?><a class="btn sec" href="<?= torna ?>#/firme">Torna a SmartDesk</a><? } ?></div>',
   '<? } ?>',
   '<p class="muted" style="margin-top:18px">Non è la tua posta? <a href="<?= cambia ?>">Entra con un altro account Google</a>.</p>',
-  '</div></body></html>'
+  '<? if (motivo) { ?><p class="muted" style="font-size:.75em">Ritorno a SmartDesk non disponibile: <?= motivo ?>.</p><? } ?>',
+  '</div><script>',
+  'document.querySelectorAll("[data-copia]").forEach(function (a) { a.onclick = function () {',
+  '  var c = a.getAttribute("data-copia"), ok = function () { a.setAttribute("title", "Copiato"); a.style.background = "#e6f6ec"; };',
+  '  var vecchio = function () { var x = document.createElement("textarea"); x.value = c; document.body.appendChild(x); x.select();',
+  '    try { document.execCommand("copy"); ok(); } catch (e) {} x.remove(); };',
+  '  if (navigator.clipboard) navigator.clipboard.writeText(c).then(ok, vecchio); else vecchio();',
+  '}; });',
+  '</script></body></html>'
 ].join('\n');

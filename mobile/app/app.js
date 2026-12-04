@@ -438,7 +438,7 @@ const STATI_FIRMA = { da_firmare: ['Da firmare', 'annullamento'], in_attesa: ['C
 async function vistaFirme(c) {
   // ritorno dallo script «SmartDesk posta» con il codice: si toglie subito dall'indirizzo e si apre la firma
   const q = new URLSearchParams(location.hash.split('?')[1] || '');
-  const ritorno = q.get('firma') && /^\d{6}$/.test(q.get('otp') || '') ? { pk: q.get('firma'), otp: q.get('otp') } : null;
+  const ritorno = /^\d{6}$/.test(q.get('otp') || '') ? { pk: q.get('firma') || '', otp: q.get('otp') } : null;
   if (q.get('firma') || q.get('otp')) history.replaceState(null, '', location.pathname + location.search + '#/firme');
   const r = await chiama('firme');
   const ordine = { da_firmare: 0, in_attesa: 1, votazione: 1, non_richiesta: 1, firmato: 2 };
@@ -459,8 +459,11 @@ async function vistaFirme(c) {
   $$('[data-docs]', c).forEach(b => b.onclick = () => apriDocumentiFirma(b.dataset.docs, b));
   $$('[data-firma]', c).forEach(b => b.onclick = () => finestraFirma(docs.find(x => x.pk === b.dataset.firma)));
   if (ritorno) {
-    const x = docs.find(y => y.pk === ritorno.pk && y.stato === 'da_firmare');
-    if (x) finestraFirma(x, ritorno.otp); else toast('Il documento non è più da firmare.', true);
+    // senza il documento (o se non e' piu' da firmare) si apre l'unico da firmare, altrimenti il codice resta pronto
+    const da = docs.filter(y => y.stato === 'da_firmare');
+    const x = da.find(y => y.pk === ritorno.pk) || (da.length === 1 ? da[0] : null);
+    if (!x) { CODICE_POSTA = ritorno.otp; toast(`Codice ${ritorno.otp} pronto: premi «Firma» sul documento.`); } else
+    finestraFirma(x, ritorno.otp);
   }
 }
 
@@ -488,7 +491,9 @@ async function apriDocumentiFirma(pk, bottone) {
   bottone.disabled = false; bottone.innerHTML = vecchio;
 }
 
+let CODICE_POSTA = '';  // codice preso dalla posta senza sapere il documento: va nella prossima firma
 function finestraFirma(x, codice) {
+  codice = codice || CODICE_POSTA; CODICE_POSTA = '';
   const f = finestra(`<h2>Firma il verbale</h2>
     <p><b>${esc(x.titolo)}</b> del ${esc(periodoData(x.data))}${x.categoria ? ' – ' + esc(x.categoria) : ''}</p>
     <p class="muted piccolo">Firmi il verbale e tutti i suoi allegati, come con «Firma documento» di DidUP.</p>

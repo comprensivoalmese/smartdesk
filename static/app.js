@@ -301,7 +301,7 @@ const STATI_FIRMA = { da_firmare: ['Da firmare', 'annullamento'], in_attesa: ['C
 
 async function vistaFirme(c, m, q) {
   // ritorno dallo script «SmartDesk posta» con il codice: si toglie subito dall'indirizzo e si apre la firma
-  const ritorno = q.firma && /^\d{6}$/.test(q.otp || '') ? { pk: q.firma, otp: q.otp } : null;
+  const ritorno = /^\d{6}$/.test(q.otp || '') ? { pk: q.firma || '', otp: q.otp } : null;
   if (q.firma || q.otp) history.replaceState(null, '', '#/firme');
   const d = await api('/api/firme');
   const nDa = d.documenti.filter(x => x.stato === 'da_firmare').length;
@@ -312,8 +312,11 @@ async function vistaFirme(c, m, q) {
   $$('[data-doc-firma]', c).forEach(b => b.onclick = () => apriDocumentiFirma(b.dataset.docFirma, b.closest('.elem')));
   $$('[data-firma]', c).forEach(b => b.onclick = () => finestraFirma(d.documenti.find(x => x.pk === b.dataset.firma), d.posta_script));
   if (ritorno) {
-    const x = d.documenti.find(y => y.pk === ritorno.pk && y.stato === 'da_firmare');
-    if (x) finestraFirma(x, d.posta_script, ritorno.otp); else toast('Il documento non è più da firmare.', true);
+    // senza il documento (o se non e' piu' da firmare) si apre l'unico da firmare, altrimenti il codice resta pronto
+    const da = d.documenti.filter(y => y.stato === 'da_firmare');
+    const x = da.find(y => y.pk === ritorno.pk) || (da.length === 1 ? da[0] : null);
+    if (!x) { CODICE_POSTA = ritorno.otp; toast(`Codice ${ritorno.otp} pronto: premi «Firma» sul documento.`); } else
+    finestraFirma(x, d.posta_script, ritorno.otp);
   }
 }
 
@@ -348,7 +351,9 @@ async function apriDocumentiFirma(pk, el) {
   } catch (err) { box.innerHTML = `<div class="anteprima no">${esc(err.message)}</div>`; }
 }
 
+let CODICE_POSTA = '';  // codice preso dalla posta senza sapere il documento: va nella prossima firma
 function finestraFirma(x, script, codice) {
+  codice = codice || CODICE_POSTA; CODICE_POSTA = '';
   const f = finestra(`<h2>Firma il verbale</h2>
     <p><b>${esc(x.titolo)}</b> del ${fd(x.data)}${x.categoria ? ' – ' + esc(x.categoria) : ''}</p>
     <p class="muted">Firmi il verbale e tutti i suoi allegati, come con «Firma documento» di DidUP. Prima apri e leggi i documenti.</p>
