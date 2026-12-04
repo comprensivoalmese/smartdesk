@@ -66,7 +66,7 @@ documenti personali, gestione). Creata il 14/11/2026 per Andrea Giorda. Si lavor
 - PC: `posta.py` (Gmail OAuth gmail.readonly, refresh token in tabella posta_google; client in dati/google-oauth.json, NON ancora creato dall'utente),
   ritorno via Pages `google.html` (state = nonce.base64(origine), codice nel frammento #). Si firma solo su click + spunta "Ho letto".
   Il codice non va mai al browser; si scarta la mail se "Gentile" e' un'altra persona o se e' precedente alla richiesta di firma.
-- Telefono: codice incollato a mano (azioni firme/documentiFirma/firma in Codice.gs).
+- Telefono: codice incollato a mano (azioni firme/documentiFirma/firma in Codice.gs). Servizio Apps Script versione 5 (4/12 16:34).
 - Mai provato su DidUP vero: solo test automatici (prova_api.py) e dati finti.
 - L'utente chiedeva la firma automatica; fatta invece su conferma per documento (la domanda e' rimasta senza risposta):
   firmare da soli richiederebbe di salvare la password Argo e nessuno leggerebbe il documento.
