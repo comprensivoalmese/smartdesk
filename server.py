@@ -1051,7 +1051,7 @@ def sessione_didup(req, u):
     if not s or s["utente_id"] != u["id"]:
         motivo = SESSIONI_DIDUP_ERRORE.get(req.token)
         raise Errore(("DidUP non disponibile: " + motivo) if motivo else
-                     "Per usare DidUP (circolari e firme dei verbali) entra con le credenziali Argo.", 409)
+                     "Per usare DidUP (circolari e firma con OTP) entra con le credenziali Argo.", 409)
     if s.get("scade") and time.time() > s["scade"] - 30:
         SESSIONI_DIDUP.pop(req.token, None)
         raise Errore("La sessione Argo è scaduta: esci e rientra con le credenziali Argo.", 409)

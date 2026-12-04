@@ -163,7 +163,7 @@ function esci(scaduta = false) {
 }
 
 // ------------------------------------------------------------------ impalcatura
-const VOCI = [['home', 'Home', '#/'], ['assenze', 'Assenze', '#/assenze'], ['bacheca', 'Bacheca', '#/bacheca'], ['firme', 'Firme', '#/firme'], ['profilo', 'Profilo', '#/profilo']];
+const VOCI = [['home', 'Home', '#/'], ['assenze', 'Assenze', '#/assenze'], ['bacheca', 'Bacheca', '#/bacheca'], ['firme', 'Firma OTP', '#/firme'], ['profilo', 'Profilo', '#/profilo']];
 function disegnaShell() {
   const nome = `${S.nome || ''} ${S.cognome || ''}`.trim() || 'Personale';
   $('#app').innerHTML = `
@@ -196,7 +196,7 @@ function bollo(k, n) {
 }
 
 const ROTTE = [[/^\/?$/, vistaHome, 'home', 'Home'], [/^\/assenze$/, vistaAssenze, 'assenze', 'Le mie assenze'],
-               [/^\/bacheca$/, vistaBacheca, 'bacheca', 'Bacheca DidUP'], [/^\/firme$/, vistaFirme, 'firme', 'Firme dei verbali'],
+               [/^\/bacheca$/, vistaBacheca, 'bacheca', 'Bacheca DidUP'], [/^\/firme$/, vistaFirme, 'firme', 'Firma con OTP'],
                [/^\/profilo$/, vistaProfilo, 'profilo', 'Profilo']];
 async function naviga() {
   const h = location.hash.replace(/^#/, '') || '/';

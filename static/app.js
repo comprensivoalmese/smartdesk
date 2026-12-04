@@ -210,7 +210,7 @@ async function mostraAccesso() {
 // ------------------------------------------------------------------ impalcatura
 function voci() {
   const v = [['home', 'Home', '#/'], ['richieste', 'Le mie richieste', '#/richieste'], ['situazione', 'Situazione ferie e permessi', '#/situazione'],
-    ['bacheca', 'Bacheca', '#/bacheca'], ['firme', 'Firme dei verbali', '#/firme']];
+    ['bacheca', 'Bacheca', '#/bacheca'], ['firme', 'Firma con OTP', '#/firme']];
   if (IO.timbrature || IO.staff) v.push(['presenze', IO.timbrature ? 'Presenze' : 'Cartellini', '#/presenze']);
   v.push(['documenti', 'Documenti', '#/documenti']);
   if (IO.staff) v.push(['gestione', 'Gestione', '#/gestione']);
@@ -390,7 +390,7 @@ const ROTTE = [
   [/^\/bacheca$/, vistaBacheca, 'bacheca', 'Bacheca'],
   [/^\/circolare\/(\d+)$/, vistaCircolare, 'bacheca', 'Circolare'],
   [/^\/nuova-circolare$/, vistaNuovaCircolare, 'bacheca', 'Nuova circolare'],
-  [/^\/firme$/, vistaFirme, 'firme', 'Firme dei verbali'],
+  [/^\/firme$/, vistaFirme, 'firme', 'Firma con OTP'],
   [/^\/presenze$/, vistaPresenze, 'presenze', 'Presenze'],
   [/^\/documenti$/, vistaDocumenti, 'documenti', 'Documenti'],
   [/^\/gestione(?:\/([\w-]+))?$/, vistaGestione, 'gestione', 'Gestione'],

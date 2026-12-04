@@ -77,7 +77,7 @@ L'app per telefono (`mobile/app`) entra in Argo attraverso un servizio Google Ap
 
 ## Firma dei verbali con codice OTP (PEI, PDP, organi collegiali)
 
-La pagina **Firme dei verbali** mostra le attività di DidUP > Documenti da firmare (consigli, GLO, PEI, PDP).
+La pagina **Firma con OTP** mostra le attività di DidUP > Documenti da firmare (consigli, GLO, PEI, PDP).
 Per ognuna si aprono il verbale, il PEI/PDP e gli allegati; poi si preme **Firma** e si spunta
 «Ho letto i documenti e firmo». SmartDesk firma **solo** il documento scelto dalla persona, mai da solo.
 
