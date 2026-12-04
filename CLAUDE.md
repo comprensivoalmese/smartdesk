@@ -63,10 +63,13 @@ documenti personali, gestione). Creata il 14/11/2026 per Andrea Giorda. Si lavor
   documenti `allegati-meet`, `download-pei` {pkAttivita} e `download-file` {pkAllegato, tipoAllegato V|F} (rispondono col link come testo),
   firma `comunicazioni/firma-otp` {pkAttivita, otp} -> {success, message}. flgPei H=PEI, D=PDP, V=votazione.
 - Mail OTP: da comunicazioni-scuola@portaleargo.it, oggetto "Invio OTP per Attivita: <titolo> del <AAAA-MM-GG>", testo "Gentile COGNOME NOME ... Codice: 123456".
-- PC: `posta.py` (Gmail OAuth gmail.readonly, refresh token in tabella posta_google; client in dati/google-oauth.json, NON ancora creato dall'utente),
-  ritorno via Pages `google.html` (state = nonce.base64(origine), codice nel frammento #). Si firma solo su click + spunta "Ho letto".
-  Il codice non va mai al browser; si scarta la mail se "Gentile" e' un'altra persona o se e' precedente alla richiesta di firma.
-- Telefono: codice incollato a mano (azioni firme/documentiFirma/firma in Codice.gs). Servizio Apps Script versione 5 (4/12 16:34).
+- Codice dalla posta: tolto il collegamento Gmail via Google Cloud (Cloud Console chiede la verifica in 2 passaggi,
+  l'utente non vuole costi). Ora Apps Script **SmartDesk posta** (`mobile/script-posta`, USER_ACCESSING + DOMAIN,
+  gmail.readonly via UrlFetchApp): pulsante «Prendi il codice dalla mia posta» su PC (`POSTA_SCRIPT` in server.py /
+  env SMARTDESK_POSTA) e telefono (`SMARTDESK_POSTA` in config.js); torna con `#/firme?firma=<pk>&otp=<codice>`,
+  la firma resta su click + spunta "Ho letto". L'utente voleva far scrivere user/password Google in SmartDesk:
+  spiegato che non si puo' (si entra solo dalla pagina di Google, anche con "Entra con un altro account").
+- Telefono: azioni firme/documentiFirma/firma in Codice.gs. Servizio Apps Script versione 5 (4/12 16:34).
 - Mai provato su DidUP vero: solo test automatici (prova_api.py) e dati finti.
 - L'utente chiedeva la firma automatica; fatta invece su conferma per documento (la domanda e' rimasta senza risposta):
   firmare da soli richiederebbe di salvare la password Argo e nessuno leggerebbe il documento.

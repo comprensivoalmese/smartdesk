@@ -27,7 +27,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlparse
 
 import argo
-import posta
 
 QUI = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(QUI, "static")
@@ -43,6 +42,9 @@ RUOLI = {
     "dirigente": "Dirigente scolastico",
 }
 STAFF = {"segreteria", "dsga", "dirigente"}
+# Apps Script "SmartDesk posta" (gira come chi lo usa e legge solo le mail OTP di Argo nella SUA posta):
+# indirizzo .../exec, vuoto = pulsante "Prendi il codice dalla mia posta" nascosto. Vedi mobile/script-posta.
+POSTA_SCRIPT = os.environ.get("SMARTDESK_POSTA", "")
 ATTIVE = ("inviata", "verificata", "da_integrare")
 CONCLUSE_OK = ("autorizzata", "registrata", "evasa")
 # giorni già concessi: contano come usati anche mentre si aspetta la conferma dell'annullamento
@@ -273,8 +275,6 @@ CREATE TABLE IF NOT EXISTS assenze_argo (
   id INTEGER PRIMARY KEY, utente_id INTEGER NOT NULL, tipo TEXT DEFAULT '', inizio TEXT NOT NULL,
   fine TEXT NOT NULL, quantita REAL DEFAULT 0, stato TEXT NOT NULL, descrizione TEXT DEFAULT '',
   particolarita TEXT DEFAULT '', rif TEXT DEFAULT '');
-CREATE TABLE IF NOT EXISTS posta_google (
-  utente_id INTEGER PRIMARY KEY, refresh TEXT NOT NULL, email TEXT DEFAULT '', collegata TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS i_ass_argo ON assenze_argo(utente_id, tipo);
 CREATE INDEX IF NOT EXISTS i_rich_ut ON richieste(utente_id);
 CREATE INDEX IF NOT EXISTS i_timb ON timbrature(utente_id, quando);
@@ -1186,9 +1186,6 @@ def api_didup_allegato(c, u, m, corpo, q, req):
 
 
 # ---------------------------------------------------------------- firma OTP dei verbali (PEI, PDP, organi collegiali)
-STATI_GOOGLE = {}  # stato OAuth -> (utente_id, scadenza): solo in memoria
-
-
 def documento_firma(s, pk):
     d = next((x for x in argo.documenti_da_firmare(s) if x["pk"] == str(pk)), None)
     if not d:
@@ -1202,41 +1199,19 @@ def errore_didup(req, e):
     return Errore(str(e), 502)
 
 
-def posta_di(c, u):
-    return c.execute("SELECT * FROM posta_google WHERE utente_id=?", (u["id"],)).fetchone()
-
-
-def codici_posta(c, u):
-    """I codici OTP di Argo trovati nella posta collegata ([], errore)."""
-    conf, p = posta.configurazione(DATI), posta_di(c, u)
-    if not conf or not p:
-        return [], ""
-    try:
-        return posta.codici_otp(conf, p["refresh"]), ""
-    except posta.ErrorePosta as e:
-        return [], str(e)
-
-
 @rotta("GET", "/api/firme")
 def api_firme(c, u, m, corpo, q, req):
-    """DidUP > Documenti da firmare, con il codice OTP già arrivato nella posta (se è collegata)."""
-    p = posta_di(c, u)
-    info_posta = {"configurata": bool(posta.configurazione(DATI)), "collegata": bool(p), "email": p["email"] if p else "",
-                  "errore": ""}
+    """DidUP > Documenti da firmare."""
     s = sessione_didup(req, u)
     try:
         docs = argo.documenti_da_firmare(s)
     except argo.ErroreArgo as e:
         raise errore_didup(req, e)
-    codici, info_posta["errore"] = codici_posta(c, u) if any(d["stato"] == "da_firmare" for d in docs) else ([], "")
-    for d in docs:
-        x = posta.abbina(d, codici, f"{u['nome']} {u['cognome']}") if d["stato"] == "da_firmare" else None
-        d["codice_in_posta"] = x["ricevuta"] if x else ""
     # prima quelle da firmare (dalla più vecchia), poi le altre e le firmate (dalla più recente)
     da = sorted([d for d in docs if d["stato"] == "da_firmare"], key=lambda d: d["data"])
     altre = sorted([d for d in docs if d["stato"] not in ("da_firmare", "firmato")], key=lambda d: d["data"], reverse=True)
     firmate = sorted([d for d in docs if d["stato"] == "firmato"], key=lambda d: d["firmato_il"] or d["data"], reverse=True)
-    return {"posta": info_posta, "documenti": da + altre + firmate}
+    return {"posta_script": POSTA_SCRIPT, "documenti": da + altre + firmate}
 
 
 @rotta("GET", r"/api/firme/([A-Za-z0-9_-]+)/documenti")
@@ -1265,7 +1240,7 @@ def api_firme_documento(c, u, m, corpo, q, req):
 
 @rotta("POST", r"/api/firme/([A-Za-z0-9_-]+)/firma")
 def api_firme_firma(c, u, m, corpo, q, req):
-    """Firma il verbale con il codice OTP: quello scritto a mano o, se manca, quello arrivato nella posta collegata.
+    """Firma il verbale con il codice OTP scritto (o preso dalla posta) dalla persona.
     Si firma solo su richiesta della persona, un documento alla volta."""
     s = sessione_didup(req, u)
     try:
@@ -1277,65 +1252,14 @@ def api_firme_firma(c, u, m, corpo, q, req):
     if d["stato"] != "da_firmare":
         raise Errore("Per questo documento la segreteria non ha ancora mandato il codice OTP.")
     otp = re.sub(r"\D", "", str(corpo.get("otp") or ""))
-    fonte = "scritto"
-    if not otp:
-        codici, err = codici_posta(c, u)
-        x = posta.abbina(d, codici, f"{u['nome']} {u['cognome']}")
-        if not x:
-            raise Errore(err or "Nella posta non c'è ancora il codice per questo documento: scrivilo a mano o aspetta la mail.")
-        otp, fonte = x["codice"], "posta"
+    if len(otp) != 6:
+        raise Errore("Scrivi il codice OTP di 6 cifre arrivato per mail.")
     try:
         esito = argo.firma_otp(s, d["pk"], otp)
     except argo.ErroreArgo as e:
         raise errore_didup(req, e)
     notifica(c, u["id"], f"Firmato in DidUP: {d['titolo']} del {d['data']}", "#/firme")
-    return {"ok": True, "messaggio": esito, "fonte": fonte}
-
-
-@rotta("POST", "/api/firme/collega")
-def api_firme_collega(c, u, m, corpo, q, req):
-    """Indirizzo di Google per collegare la posta (solo lettura). Il ritorno passa dalla pagina su GitHub Pages,
-    che rimanda il codice all'indirizzo di SmartDesk da cui si è partiti (origine)."""
-    conf = posta.configurazione(DATI)
-    if not conf:
-        raise Errore("Il collegamento con Google non è configurato: manca dati/google-oauth.json (vedi README).", 409)
-    origine = str(corpo.get("origine") or "")
-    if not re.match(r"^https?://[A-Za-z0-9.:\[\]-]+$", origine):
-        raise Errore("Indirizzo di SmartDesk non valido.")
-    nonce = secrets.token_urlsafe(18)
-    for k in [k for k, v in STATI_GOOGLE.items() if v[1] < time.time()]:
-        STATI_GOOGLE.pop(k, None)
-    STATI_GOOGLE[nonce] = (u["id"], time.time() + 900)
-    stato = nonce + "." + base64.urlsafe_b64encode(origine.encode()).decode().rstrip("=")
-    return {"url": posta.url_collegamento(conf, stato, u["email"] or "")}
-
-
-@rotta("POST", "/api/firme/ritorno")
-def api_firme_ritorno(c, u, m, corpo, q, req):
-    nonce = str(corpo.get("stato") or "").split(".")[0]
-    v = STATI_GOOGLE.get(nonce)
-    if not v or v[0] != u["id"] or v[1] < time.time():
-        raise Errore("Collegamento scaduto o non valido: riprova.")
-    STATI_GOOGLE.pop(nonce, None)  # vale una volta sola
-    conf = posta.configurazione(DATI)
-    if not conf:
-        raise Errore("Il collegamento con Google non è configurato.", 409)
-    try:
-        refresh, email = posta.scambia_codice(conf, str(corpo.get("codice") or ""))
-    except posta.ErrorePosta as e:
-        raise Errore(str(e), 502)
-    c.execute("INSERT OR REPLACE INTO posta_google (utente_id, refresh, email, collegata) VALUES (?,?,?,?)",
-              (u["id"], refresh, email, adesso().isoformat(timespec="minutes")))
-    return {"ok": True, "email": email}
-
-
-@rotta("POST", "/api/firme/scollega")
-def api_firme_scollega(c, u, m, corpo, q, req):
-    p = posta_di(c, u)
-    if p:
-        posta.revoca(p["refresh"])
-        c.execute("DELETE FROM posta_google WHERE utente_id=?", (u["id"],))
-    return {"ok": True}
+    return {"ok": True, "messaggio": esito}
 
 
 @rotta("GET", "/api/io")

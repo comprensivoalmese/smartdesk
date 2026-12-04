@@ -436,13 +436,17 @@ const STATI_FIRMA = { da_firmare: ['Da firmare', 'annullamento'], in_attesa: ['C
   votazione: ['Votazione in corso', 'inviata'], firmato: ['Firmato', 'letta'], non_richiesta: ['Firma non richiesta', ''] };
 
 async function vistaFirme(c) {
+  // ritorno dallo script «SmartDesk posta» con il codice: si toglie subito dall'indirizzo e si apre la firma
+  const q = new URLSearchParams(location.hash.split('?')[1] || '');
+  const ritorno = q.get('firma') && /^\d{6}$/.test(q.get('otp') || '') ? { pk: q.get('firma'), otp: q.get('otp') } : null;
+  if (q.get('firma') || q.get('otp')) history.replaceState(null, '', location.pathname + location.search + '#/firme');
   const r = await chiama('firme');
   const ordine = { da_firmare: 0, in_attesa: 1, votazione: 1, non_richiesta: 1, firmato: 2 };
   const docs = r.documenti.sort((a, b) => (ordine[a.stato] - ordine[b.stato])
     || (a.stato === 'da_firmare' ? a.data.localeCompare(b.data) : (b.firmato_il || b.data).localeCompare(a.firmato_il || a.data)));
   const nDa = docs.filter(x => x.stato === 'da_firmare').length;
   bollo('firme', nDa);
-  c.innerHTML = `<p class="muted piccolo">Verbali da firmare in DidUP (consigli, GLO, PEI, PDP). Leggi i documenti, poi premi «Firma» e incolla il codice OTP arrivato per mail.</p>
+  c.innerHTML = `<p class="muted piccolo">Verbali da firmare in DidUP (consigli, GLO, PEI, PDP). Leggi i documenti, poi premi «Firma» e scrivi il codice OTP arrivato per mail${POSTA ? ' (o prendilo dalla tua posta)' : ''}.</p>
     <div class="lista">${docs.length ? docs.map(x => {
       const [nome, cls] = STATI_FIRMA[x.stato] || [x.stato, ''];
       const sotto = [periodoData(x.data), x.classe, [x.tipo, x.categoria].filter(Boolean).join(' – ')].filter(Boolean).join(' · ');
@@ -454,6 +458,20 @@ async function vistaFirme(c) {
     }).join('') : '<div class="card vuoto">Nessun verbale in DidUP.</div>'}</div>`;
   $$('[data-docs]', c).forEach(b => b.onclick = () => apriDocumentiFirma(b.dataset.docs, b));
   $$('[data-firma]', c).forEach(b => b.onclick = () => finestraFirma(docs.find(x => x.pk === b.dataset.firma)));
+  if (ritorno) {
+    const x = docs.find(y => y.pk === ritorno.pk && y.stato === 'da_firmare');
+    if (x) finestraFirma(x, ritorno.otp); else toast('Il documento non è più da firmare.', true);
+  }
+}
+
+// Apps Script «SmartDesk posta» (config.js): gira con l'account Google di chi lo apre e legge solo le mail OTP di Argo.
+// Torna qui con #/firme?firma=<pk>&otp=<codice>. In prova simula il ritorno con il codice 123456.
+const POSTA = PROVA || window.SMARTDESK_POSTA;
+function urlPosta(x) {
+  if (PROVA) return location.pathname + location.search + '#/firme?firma=' + encodeURIComponent(x.pk) + '&otp=123456';
+  const p = new URLSearchParams({ titolo: x.titolo, data: x.data || '', richiesta: x.richiesta_il || '', pk: x.pk,
+    torna: location.origin + location.pathname });
+  return window.SMARTDESK_POSTA + '?' + p;
 }
 
 const periodoData = s => s ? new Date(s + 'T12:00').toLocaleDateString('it-IT', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
@@ -470,18 +488,23 @@ async function apriDocumentiFirma(pk, bottone) {
   bottone.disabled = false; bottone.innerHTML = vecchio;
 }
 
-function finestraFirma(x) {
+function finestraFirma(x, codice) {
   const f = finestra(`<h2>Firma il verbale</h2>
     <p><b>${esc(x.titolo)}</b> del ${esc(periodoData(x.data))}${x.categoria ? ' – ' + esc(x.categoria) : ''}</p>
     <p class="muted piccolo">Firmi il verbale e tutti i suoi allegati, come con «Firma documento» di DidUP.</p>
+    ${codice ? '<p class="anteprima ok">Codice preso dalla tua posta: controlla e premi «Firma».</p>' : ''}
     <label class="campo"><span>Codice OTP arrivato per ${esc(x.canale || 'e-mail')} (6 cifre)</span>
       <input id="fi-otp" inputmode="numeric" autocomplete="one-time-code" maxlength="6" style="letter-spacing:6px;font-size:1.3em"></label>
-    <button class="btn mini" id="fi-incolla" type="button">Incolla dagli appunti</button>
+    <div class="riga">${POSTA && !codice ? `<a class="btn mini" id="fi-posta" href="${esc(urlPosta(x))}">Prendi il codice dalla mia posta</a>` : ''}
+      <button class="btn mini" id="fi-incolla" type="button">Incolla dagli appunti</button></div>
+    ${POSTA && !codice ? '<p class="muted piccolo">Si apre Google: entri con il tuo account e torni qui con il codice.</p>' : ''}
     <label class="riga piccolo" style="margin-top:10px"><input type="checkbox" id="fi-letto"> Ho letto i documenti e firmo</label>
     <div class="piede"><button class="btn" data-chiudi>Indietro</button><button class="btn primario" id="fi-ok">Firma</button></div>`);
   const otp = $('#fi-otp', f.el);
   const pulisci = t => (String(t).match(/\b\d{6}\b/) || [String(t).replace(/\D/g, '')])[0].slice(0, 6);
+  otp.value = codice || '';
   otp.oninput = () => { otp.value = pulisci(otp.value); };
+  $('#fi-posta', f.el)?.addEventListener('click', () => f.chiudi());
   $('#fi-incolla', f.el).onclick = async () => {
     try { otp.value = pulisci(await navigator.clipboard.readText()); } catch { toast('Tieni premuto nel campo e scegli «Incolla».', true); }
   };

@@ -20,6 +20,9 @@ open(os.path.join(OUT, ".nojekyll"), "w").close()
 os.makedirs(os.path.join(OUT, "servizio"))
 shutil.copy(os.path.join(QUI, "script", "Codice.gs"), os.path.join(OUT, "servizio", "Codice.gs.txt"))
 shutil.copy(os.path.join(QUI, "script", "appsscript.json"), os.path.join(OUT, "servizio", "appsscript.json"))
+# script «SmartDesk posta» (codice OTP dalla posta di chi lo usa)
+shutil.copy(os.path.join(QUI, "script-posta", "Posta.gs"), os.path.join(OUT, "servizio", "Posta.gs.txt"))
+shutil.copy(os.path.join(QUI, "script-posta", "appsscript.json"), os.path.join(OUT, "servizio", "posta-appsscript.json"))
 
 # versione completa per PC (server Python): solo i file del programma, mai i dati
 with zipfile.ZipFile(os.path.join(OUT, "SmartDesk-server.zip"), "w", zipfile.ZIP_DEFLATED) as z:
