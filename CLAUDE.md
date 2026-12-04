@@ -70,6 +70,7 @@ documenti personali, gestione). Creata il 14/11/2026 per Andrea Giorda. Si lavor
   la firma resta su click + spunta "Ho letto". L'utente voleva far scrivere user/password Google in SmartDesk:
   spiegato che non si puo' (si entra solo dalla pagina di Google, anche con "Entra con un altro account").
 - Telefono: azioni firme/documentiFirma/firma in Codice.gs. Servizio Apps Script versione 5 (4/12 16:34).
+- Script SmartDesk posta: progetto 16SuQ8DCtdkkvZIV6Bg42OJgHkDCMY4nhzb_IiUAX3R3RkHw8OxSoXAkM su autorizzazioni@ (/u/0), versione 1 (4/12 19:55), URL in config.js e server.py. Da provare con un account che ha le mail OTP.
 - Mai provato su DidUP vero: solo test automatici (prova_api.py) e dati finti.
 - L'utente chiedeva la firma automatica; fatta invece su conferma per documento (la domanda e' rimasta senza risposta):
   firmare da soli richiederebbe di salvare la password Argo e nessuno leggerebbe il documento.

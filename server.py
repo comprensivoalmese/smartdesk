@@ -44,7 +44,7 @@ RUOLI = {
 STAFF = {"segreteria", "dsga", "dirigente"}
 # Apps Script "SmartDesk posta" (gira come chi lo usa e legge solo le mail OTP di Argo nella SUA posta):
 # indirizzo .../exec, vuoto = pulsante "Prendi il codice dalla mia posta" nascosto. Vedi mobile/script-posta.
-POSTA_SCRIPT = os.environ.get("SMARTDESK_POSTA", "")
+POSTA_SCRIPT = os.environ.get("SMARTDESK_POSTA", "https://script.google.com/a/macros/comprensivoalmese.it/s/AKfycbyL5Jyjyul_Rt35fUkgMraTXnGgvxiKxRZerbmHjO54hn0q-IgxPA1nX3eV_FhgxWJh/exec")
 ATTIVE = ("inviata", "verificata", "da_integrare")
 CONCLUSE_OK = ("autorizzata", "registrata", "evasa")
 # giorni già concessi: contano come usati anche mentre si aspetta la conferma dell'annullamento
