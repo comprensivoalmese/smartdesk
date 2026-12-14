@@ -24,7 +24,7 @@ RITORNO = PORTALE + "/voti/oidc-callback.html?classic"
 PERSONALE_CLIENT = "ad175860-1847-4b12-8f0f-54041ebca714"
 PERSONALE_RITORNO = PORTALE + "/argopersonale/oidc-callback.html"
 PERSONALE_API = "https://personale.portaleargo.it/personale/rest/"
-PERSONALE_VERSIONE = "1.50.2"
+PERSONALE_VERSIONE = "1.50.3"  # si aggiorna da sola se Argo risponde 410 (vedi aggiorna_versioni)
 AGENTE = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36"
 
 
@@ -195,12 +195,14 @@ def _motivo_argo(e):
     return re.sub(r"\s+", " ", re.sub(r"<[^>]*>", " ", str(m))).strip()[:200]
 
 
-def _json(url, corpo=None, intestazioni=None, chi="il programma Personale", referer="/argopersonale/", metodo="POST"):
+def _json(url, corpo=None, intestazioni=None, chi="il programma Personale", referer="/argopersonale/", metodo="POST",
+          riprova=True):
     """POST (o PUT) JSON a un servizio Argo (programma Personale o DidUP)."""
     h = {"User-Agent": AGENTE, "Accept": "application/json", "Origin": PORTALE, "Referer": PORTALE + referer}
     if corpo is not None:
         h["Content-Type"] = "application/json"
     h.update(intestazioni or {})
+    h = _con_versione(url, h)
     dati = json.dumps(corpo).encode() if corpo is not None else b""
     req = urllib.request.Request(url, data=dati, headers=h, method=metodo)
     servizio = url.rsplit("/rest/", 1)[-1].split("?")[0]
@@ -210,6 +212,9 @@ def _json(url, corpo=None, intestazioni=None, chi="il programma Personale", refe
     except urllib.error.HTTPError as e:
         if e.code == 401:
             raise ErroreArgo(f"{chi}: sessione scaduta, rientra con le credenziali Argo")
+        if e.code == 410 and riprova:  # versione del programma non più accettata: si aggiorna e si riprova
+            if _versione_nuova(url, h):
+                return _json(url, corpo, intestazioni, chi, referer, metodo, riprova=False)
         spiega = _motivo_argo(e)
         raise ErroreArgo(f"{chi}: {spiega}" if spiega else f"{chi} ha risposto {e.code} a «{servizio}»")
     except (urllib.error.URLError, TimeoutError, OSError):
@@ -220,7 +225,50 @@ def _json(url, corpo=None, intestazioni=None, chi="il programma Personale", refe
 
 # ---------------------------------------------------------------- bacheca DidUP (prese visione e adesioni)
 DIDUP_API = "https://didattica.portaleargo.it/wsxrest/api/rest/"
-DIDUP_VERSIONE, DIDUP_SMART, DIDUP_BUILD = "4.54.2", "2.5.1", "(build:20251209)"
+DIDUP_VERSIONE, DIDUP_SMART, DIDUP_BUILD = "4.55.0", "2.6.0", "(build:20251209)"
+
+
+def aggiorna_versioni(quale):
+    """Argo risponde 410 quando il programma si presenta con una versione vecchia: si legge quella attuale
+    dal codice pubblico del portale (argopersonale/app.js o voti/classic/app.js). True se è cambiata."""
+    global PERSONALE_VERSIONE, DIDUP_VERSIONE, DIDUP_SMART, DIDUP_BUILD
+    url = PORTALE + ("/argopersonale/app.js" if quale == "personale" else "/voti/classic/app.js")
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": AGENTE})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            t = r.read().decode("utf-8", "replace")
+    except (urllib.error.URLError, TimeoutError, OSError):
+        return False
+    if quale == "personale":
+        m = re.search(r"\bVERSIONE:'([\d.]+)'", t)
+        if not m or m.group(1) == PERSONALE_VERSIONE:
+            return False
+        PERSONALE_VERSIONE = m.group(1)
+        return True
+    m = re.search(r"\bVERSIONE:'([\d.]+)',\s*VERSIONEMODERN:'([\d.]+)',\s*BUILD:'([^']*)'", t)
+    if not m or (m.group(1), m.group(2), m.group(3)) == (DIDUP_VERSIONE, DIDUP_SMART, DIDUP_BUILD):
+        return False
+    DIDUP_VERSIONE, DIDUP_SMART, DIDUP_BUILD = m.group(1), m.group(2), m.group(3)
+    return True
+
+
+def _con_versione(url, h):
+    """Le intestazioni con la versione attuale (anche se sono state preparate prima di un aggiornamento)."""
+    if "argo-client-version" not in h:
+        return h
+    if url.startswith(PERSONALE_API):
+        return dict(h, **{"argo-client-version": PERSONALE_VERSIONE})
+    if url.startswith(DIDUP_API):
+        return dict(h, **{"argo-client-version": DIDUP_VERSIONE, "argo-smart-version": DIDUP_SMART, "x-build": DIDUP_BUILD})
+    return h
+
+
+def _versione_nuova(url, h):
+    """Dopo un 410: True se la versione è stata aggiornata (allora si riprova)."""
+    if "argo-client-version" not in h:
+        return False
+    return aggiorna_versioni("personale" if url.startswith(PERSONALE_API) else "didup") \
+        if url.startswith((PERSONALE_API, DIDUP_API)) else False
 
 
 def _didup_h(token, uid=None, anno=None):
@@ -295,7 +343,7 @@ DOC_STATI_PDP = {"B": "Stesura preliminare (bozza)", "P": "Approvazione del PDP"
                  "X": "Verifica finale"}
 
 
-def _didup_grezzo(s, servizio, corpo, testo=False):
+def _didup_grezzo(s, servizio, corpo, testo=False, riprova=True):
     """Chiamata DidUP che risponde con una lista JSON (o con un testo, es. un link di download)."""
     h = {"User-Agent": AGENTE, "Accept": "application/json, text/plain", "Origin": PORTALE, "Referer": PORTALE + "/voti/",
          "Content-Type": "application/json"}
@@ -307,6 +355,8 @@ def _didup_grezzo(s, servizio, corpo, testo=False):
     except urllib.error.HTTPError as e:
         if e.code == 401:
             raise ErroreArgo("DidUP: sessione scaduta, rientra con le credenziali Argo")
+        if e.code == 410 and riprova and aggiorna_versioni("didup"):
+            return _didup_grezzo(s, servizio, corpo, testo, riprova=False)
         spiega = _motivo_argo(e)
         raise ErroreArgo(f"DidUP: {spiega}" if spiega else f"DidUP ha risposto {e.code} a «{servizio}»")
     except (urllib.error.URLError, TimeoutError, OSError):

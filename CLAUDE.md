@@ -74,3 +74,10 @@ documenti personali, gestione). Creata il 14/11/2026 per Andrea Giorda. Si lavor
 - Mai provato su DidUP vero: solo test automatici (prova_api.py) e dati finti.
 - L'utente chiedeva la firma automatica; fatta invece su conferma per documento (la domanda e' rimasta senza risposta):
   firmare da soli richiederebbe di salvare la password Argo e nessuno leggerebbe il documento.
+
+## Versioni Argo (15/12/2026)
+- Assenze rotte dal 4/12: il programma Personale rispondeva **410** ad `assenza/search` perche' SmartDesk si presentava come 1.50.2
+  (Argo era passato a 1.50.3); anche DidUP era passato da 4.54.2/2.5.1 a 4.55.0/2.6.0. Gli indirizzi API erano uguali.
+- Ora: versioni aggiornate e, a ogni 410, `aggiorna_versioni` (argo.py) / `aggiornaVersioni` (Codice.gs, salvate nelle
+  proprieta' dello script "versioni_argo") rileggono la versione da argopersonale/app.js (`VERSIONE:'x'`) e voti/classic/app.js
+  (`VERSIONE:'x', VERSIONEMODERN:'y', BUILD:'z'`) e ripetono la chiamata. Test in prova_api.py (finto Argo che cambia versione).

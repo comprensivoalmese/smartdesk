@@ -7,7 +7,8 @@
  * - La password serve solo per entrare: non viene mai salvata né scritta nei log.
  * - La sessione (gettoni Argo) resta per qualche ora nella cache dello script, legata a un codice casuale.
  * - Si accettano solo nomi utente della scuola (….SC15290). Dopo 3 errori si aspetta: Argo blocca chi sbaglia troppo.
- * Le API sono ricavate dal codice pubblico di Argo Personale (1.50.2) e DidUP (4.54.2).
+ * Le API sono ricavate dal codice pubblico di Argo Personale (1.50.3) e DidUP (4.55.0); le versioni si aggiornano da sole
+ * quando Argo risponde 410 (aggiornaVersioni).
  */
 
 var CODICE_SCUOLA = 'SC15290';
@@ -18,9 +19,65 @@ var DIDUP_RITORNO = PORTALE + '/voti/oidc-callback.html?classic';
 var PERSONALE_CLIENT = 'ad175860-1847-4b12-8f0f-54041ebca714';
 var PERSONALE_RITORNO = PORTALE + '/argopersonale/oidc-callback.html';
 var PERSONALE_API = 'https://personale.portaleargo.it/personale/rest/';
-var PERSONALE_VERSIONE = '1.50.2';
+var PERSONALE_VERSIONE = '1.50.3';
 var DIDUP_API = 'https://didattica.portaleargo.it/wsxrest/api/rest/';
-var DIDUP_VERSIONE = '4.54.2', DIDUP_SMART = '2.5.1', DIDUP_BUILD = '(build:20251209)';
+var DIDUP_VERSIONE = '4.55.0', DIDUP_SMART = '2.6.0', DIDUP_BUILD = '(build:20251209)';
+
+/** Versioni lette dal portale dopo un 410, salvate nelle proprietà dello script (valgono per tutte le esecuzioni). */
+var VERSIONI_CARICATE = false;
+function caricaVersioni() {
+  if (VERSIONI_CARICATE) return;
+  VERSIONI_CARICATE = true;
+  try {
+    var v = JSON.parse(PropertiesService.getScriptProperties().getProperty('versioni_argo') || '{}');
+    if (v.personale) PERSONALE_VERSIONE = v.personale;
+    if (v.didup) { DIDUP_VERSIONE = v.didup; DIDUP_SMART = v.smart || DIDUP_SMART; DIDUP_BUILD = v.build || DIDUP_BUILD; }
+  } catch (err) { /* si usano quelle scritte qui */ }
+}
+
+/** Argo risponde 410 quando il programma si presenta con una versione vecchia: si legge quella attuale dal portale. */
+function aggiornaVersioni(quale) {
+  var t;
+  try {
+    t = UrlFetchApp.fetch(PORTALE + (quale === 'personale' ? '/argopersonale/app.js' : '/voti/classic/app.js'),
+                          { muteHttpExceptions: true, headers: { 'User-Agent': AGENTE } }).getContentText();
+  } catch (err) { return false; }
+  var m, cambiata = false;
+  if (quale === 'personale') {
+    m = /\bVERSIONE:'([\d.]+)'/.exec(t);
+    if (m && m[1] !== PERSONALE_VERSIONE) { PERSONALE_VERSIONE = m[1]; cambiata = true; }
+  } else {
+    m = /\bVERSIONE:'([\d.]+)',\s*VERSIONEMODERN:'([\d.]+)',\s*BUILD:'([^']*)'/.exec(t);
+    if (m && [m[1], m[2], m[3]].join('|') !== [DIDUP_VERSIONE, DIDUP_SMART, DIDUP_BUILD].join('|')) {
+      DIDUP_VERSIONE = m[1]; DIDUP_SMART = m[2]; DIDUP_BUILD = m[3]; cambiata = true;
+    }
+  }
+  if (cambiata) {
+    PropertiesService.getScriptProperties().setProperty('versioni_argo', JSON.stringify(
+      { personale: PERSONALE_VERSIONE, didup: DIDUP_VERSIONE, smart: DIDUP_SMART, build: DIDUP_BUILD }));
+    console.log('Versioni Argo aggiornate: Personale ' + PERSONALE_VERSIONE + ', DidUP ' + DIDUP_VERSIONE);
+  }
+  return cambiata;
+}
+
+/** Le intestazioni con la versione attuale (anche se sono state preparate prima di un aggiornamento). */
+function conVersione(url, h) {
+  if (!h || !h['argo-client-version']) return h;
+  caricaVersioni();
+  if (url.indexOf(PERSONALE_API) === 0) return Object.assign({}, h, { 'argo-client-version': PERSONALE_VERSIONE });
+  if (url.indexOf(DIDUP_API) === 0) {
+    return Object.assign({}, h, { 'argo-client-version': DIDUP_VERSIONE, 'argo-smart-version': DIDUP_SMART, 'x-build': DIDUP_BUILD });
+  }
+  return h;
+}
+
+/** Dopo un 410: true se la versione è stata aggiornata (allora si riprova). */
+function versioneNuova(url, h) {
+  if (!h || !h['argo-client-version']) return false;
+  if (url.indexOf(PERSONALE_API) === 0) return aggiornaVersioni('personale');
+  if (url.indexOf(DIDUP_API) === 0) return aggiornaVersioni('didup');
+  return false;
+}
 var AGENTE = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36';
 var DURATA_SESSIONE = 6 * 3600; // massimo consentito dalla cache di Apps Script
 
@@ -272,17 +329,21 @@ function apriPersonale(nav, utente, password) {
 }
 
 function hPersonale(p) {
+  caricaVersioni();
   return { Authorization: 'Bearer ' + p.token, 'x-auth-token': p.uid, 'argo-client-version': PERSONALE_VERSIONE, 'argo-client-type': 'wwp.web' };
 }
 
-function chiama(url, corpo, h, metodo, referer) {
+function chiama(url, corpo, h, metodo, referer, giaRiprovato) {
   var opz = { method: metodo || 'post', muteHttpExceptions: true,
-              headers: Object.assign({ 'User-Agent': AGENTE, Accept: 'application/json', Origin: PORTALE, Referer: PORTALE + (referer || '/argopersonale/') }, h || {}) };
+              headers: conVersione(url, Object.assign({ 'User-Agent': AGENTE, Accept: 'application/json', Origin: PORTALE, Referer: PORTALE + (referer || '/argopersonale/') }, h || {})) };
   if (corpo !== null && corpo !== undefined) { opz.contentType = 'application/json'; opz.payload = JSON.stringify(corpo); }
   var r;
   try { r = UrlFetchApp.fetch(url, opz); } catch (err) { throw new ErroreArgo('Argo non è raggiungibile in questo momento.', 502); }
   var stato = r.getResponseCode(), servizio = url.split('/rest/').pop().split('?')[0];
   if (stato === 401) throw new ErroreArgo('Sessione Argo scaduta: entra di nuovo con le credenziali Argo.', 401);
+  if (stato === 410 && !giaRiprovato) {  // versione del programma non più accettata: si aggiorna e si riprova
+    if (versioneNuova(url, h)) return chiama(url, corpo, h, metodo, referer, true);
+  }
   if (stato >= 400) {
     var spiega = motivoArgo(r.getContentText());
     console.log('Argo ' + stato + ' a ' + servizio + ': ' + String(r.getContentText()).slice(0, 500));
@@ -396,6 +457,7 @@ function caricaAllegato(p, uidRichiesta, a) {
 
 // ------------------------------------------------------------------ bacheca DidUP
 function hDidup(token, uid, anno) {
+  caricaVersioni();
   var h = { Authorization: 'Bearer ' + token, 'argo-client-version': DIDUP_VERSIONE, 'argo-smart-version': DIDUP_SMART,
             'cod-prodotto': 'WSX', 'x-toolkit': 'classic', 'x-build': DIDUP_BUILD };
   if (uid) h['x-auth-token'] = uid;
@@ -501,7 +563,7 @@ var DOC_STATI = { H: { P: 'PEI provvisorio', R: 'Prima sottoscrizione', F: 'Veri
                   D: { B: 'Stesura preliminare (bozza)', P: 'Approvazione del PDP', F: 'Verifica intermedia', X: 'Verifica finale' } };
 
 /** Chiamata DidUP che risponde con una lista o con un testo (link di download). */
-function didupGrezzo(s, servizio, corpo, testo) {
+function didupGrezzo(s, servizio, corpo, testo, giaRiprovato) {
   if (!s.didup) throw new ErroreArgo('DidUP non è collegato: entra di nuovo con le credenziali Argo.', 409);
   var h = Object.assign({ 'User-Agent': AGENTE, Accept: 'application/json, text/plain', Origin: PORTALE, Referer: PORTALE + '/voti/' },
                         hDidup(s.didup.token, s.didup.uid, s.didup.anno));
@@ -511,6 +573,7 @@ function didupGrezzo(s, servizio, corpo, testo) {
   catch (err) { throw new ErroreArgo('DidUP non è raggiungibile in questo momento.', 502); }
   var stato = r.getResponseCode(), t = r.getContentText() || '';
   if (stato === 401) throw new ErroreArgo('Sessione Argo scaduta: entra di nuovo con le credenziali Argo.', 401);
+  if (stato === 410 && !giaRiprovato && aggiornaVersioni('didup')) return didupGrezzo(s, servizio, corpo, testo, true);
   if (stato >= 400) { var sp = motivoArgo(t); throw new ErroreArgo(sp ? 'DidUP: ' + sp : 'DidUP ha risposto ' + stato + ' a «' + servizio + '»', 502); }
   t = t.trim();
   if (testo) { try { return /^["{]/.test(t) ? JSON.parse(t) : t; } catch (err) { return t; } }

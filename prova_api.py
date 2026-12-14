@@ -94,6 +94,12 @@ def avvia_finto_argo():
 
         def do_GET(self):
             u = urlparse(self.path)
+            if u.path == "/argopersonale/app.js":  # codice pubblico di Argo: da qui si legge la versione attuale
+                return self.manda(200, "Ext.define('x',{VERSIONE:'%s',VERSIONE_MOF:'1.33.1'});" % srv.versione_personale,
+                                  tipo="application/javascript")
+            if u.path == "/voti/classic/app.js":
+                return self.manda(200, "var C={VERSIONE:'%s', VERSIONEMODERN:'2.6.0', BUILD:'(build:20251209)'};"
+                                  % srv.versione_didup, tipo="application/javascript")
             if u.path == "/oauth2/auth":
                 q = parse_qs(u.query)
                 sso = re.search(r"sso=([^;]+)", self.headers.get("Cookie") or "")
@@ -256,6 +262,14 @@ def avvia_finto_argo():
                 srv.allegati_argo.append((q["uidRichiesta"][0], nome, int(self.headers.get("X-File-Size") or 0)))
                 return self.manda(200, json.dumps({"success": True}), tipo="application/json")
             grezzo = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
+            # come Argo: una versione del programma non più accettata risponde 410
+            versione = self.headers.get("argo-client-version")
+            if versione and self.path.startswith("/personale/rest/") and versione != srv.versione_personale:
+                srv.risposte_410.append(self.path)
+                return self.manda(410)
+            if versione and self.path.startswith("/wsxrest/api/rest/") and versione != srv.versione_didup:
+                srv.risposte_410.append(self.path)
+                return self.manda(410)
             if self.path.startswith("/wsxrest/api/rest/"):
                 r = self.didup(grezzo)
                 if isinstance(r, tuple):  # risposta di solo testo (link di download)
@@ -300,6 +314,7 @@ def avvia_finto_argo():
     argo.DIDUP_API = base + "/wsxrest/api/rest/"
     srv.scaricati, srv.conferme = set(), {}
     srv.annullate, srv.allegati_argo, srv.bozze_annullate = {}, [], []
+    srv.versione_personale, srv.versione_didup, srv.risposte_410 = argo.PERSONALE_VERSIONE, argo.DIDUP_VERSIONE, []
     srv.firmati, srv.tentativi_firma, srv.documenti_scaricati = {}, [], []
     return srv
 
@@ -506,8 +521,11 @@ def main():
     g = Client(base)
     s, e = g.chiama("/api/accesso", {"username": "giulia.r", "password": "sbagliata", "modo": "argo"})
     controlla(s == 401 and "non corretti" in e["errore"], f"password Argo sbagliata ({e.get('errore')})")
+    finto.versione_personale, finto.versione_didup = "1.51.0", "4.56.0"  # Argo si aggiorna: le versioni vecchie danno 410
     s, _ = g.chiama("/api/accesso", {"username": "giulia.r", "password": "giusta", "modo": "argo"})
     s2, io = g.chiama("/api/io")
+    controlla(server.argo.PERSONALE_VERSIONE == "1.51.0" and server.argo.DIDUP_VERSIONE == "4.56.0" and finto.risposte_410,
+              f"versione nuova di Argo letta dal portale dopo il 410 ({server.argo.PERSONALE_VERSIONE}, {server.argo.DIDUP_VERSIONE})")
     controlla(s == 200 and io["utente"]["username"] == "g.rinaldi", "riconosciuta per nome e cognome (Rinaldi Giulia)")
     controlla(io["utente"]["argo_utente"] == "giulia.r", "utente Argo collegato alla scheda")
     s, ct = g.chiama("/api/contatori")
