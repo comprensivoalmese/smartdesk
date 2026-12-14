@@ -69,7 +69,7 @@ documenti personali, gestione). Creata il 14/11/2026 per Andrea Giorda. Si lavor
   env SMARTDESK_POSTA) e telefono (`SMARTDESK_POSTA` in config.js); torna con `#/firme?firma=<pk>&otp=<codice>`,
   la firma resta su click + spunta "Ho letto". L'utente voleva far scrivere user/password Google in SmartDesk:
   spiegato che non si puo' (si entra solo dalla pagina di Google, anche con "Entra con un altro account").
-- Telefono: azioni firme/documentiFirma/firma in Codice.gs. Servizio Apps Script versione 5 (4/12 16:34).
+- Telefono: azioni firme/documentiFirma/firma in Codice.gs. Servizio Apps Script versione 6 (15/12, versioni Argo 1.50.3 / 4.55.0 con aggiornamento automatico dopo un 410).
 - Script SmartDesk posta: progetto 16SuQ8DCtdkkvZIV6Bg42OJgHkDCMY4nhzb_IiUAX3R3RkHw8OxSoXAkM su autorizzazioni@ (/u/0), versione 3 (4/12, codice cliccabile; ritorno anche senza pk -> unico documento da firmare o CODICE_POSTA), URL in config.js e server.py. Da provare con un account che ha le mail OTP.
 - Mai provato su DidUP vero: solo test automatici (prova_api.py) e dati finti.
 - L'utente chiedeva la firma automatica; fatta invece su conferma per documento (la domanda e' rimasta senza risposta):
